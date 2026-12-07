@@ -1,0 +1,67 @@
+"use client";
+
+import { AnimatePresence, motion } from "framer-motion";
+import type { Setup } from "@/data/setups";
+import { money } from "@/lib/format";
+import type { Hotspots } from "./HotspotCanvas";
+import { useRoom } from "./RoomProvider";
+
+/**
+ * Text index of the objects in a photo. Hovering a row lights up its pin,
+ * so the list doubles as an accessible way to reach every hotspot.
+ */
+export function ProductList({ setup, hotspots, compact = false }: { setup: Setup; hotspots: Hotspots; compact?: boolean }) {
+  const { isSaved, toggleSaved } = useRoom();
+
+  return (
+    <ul data-product-list className={`mt-5 border-t border-line ${compact ? "hidden lg:block" : ""}`}>
+      {setup.products.map((product) => {
+        const saved = isSaved(product.id);
+        const lit = hotspots.active === product.id;
+        return (
+          <li
+            key={product.id}
+            onPointerEnter={(e) => e.pointerType === "mouse" && hotspots.hoverOpen(product.id)}
+            onPointerLeave={(e) => e.pointerType === "mouse" && hotspots.hoverClose()}
+            className="relative flex items-center gap-4 border-b border-line py-2.5"
+          >
+            <motion.span
+              aria-hidden
+              className="absolute inset-y-0 -left-3 w-[3px] origin-top bg-accent"
+              initial={false}
+              animate={{ scaleY: lit ? 1 : 0 }}
+            />
+            <div className="min-w-0 flex-1">
+              <p className={`truncate text-[14px] ${compact ? "" : "sm:text-[15px]"}`}>
+                <span className="font-semibold">{product.brand}</span>{" "}
+                <span className="text-muted">{product.name}</span>
+              </p>
+            </div>
+            <span className="font-mono text-[13px] tabular-nums">{money(product.price)}</span>
+            <motion.button
+              type="button"
+              onClick={() => toggleSaved(product.id)}
+              whileTap={{ scale: 0.85 }}
+              aria-pressed={saved}
+              aria-label={saved ? `Remove ${product.name} from My Room` : `Add ${product.name} to My Room`}
+              className={`grid size-8 shrink-0 place-items-center rounded-full border text-[15px] transition-colors duration-200 ${
+                saved ? "border-accent bg-accent text-[#F5F2EB]" : "border-line hover:border-ink"
+              }`}
+            >
+              <AnimatePresence mode="popLayout" initial={false}>
+                <motion.span
+                  key={saved ? "y" : "n"}
+                  initial={{ rotate: -90, scale: 0 }}
+                  animate={{ rotate: 0, scale: 1 }}
+                  exit={{ rotate: 90, scale: 0 }}
+                >
+                  {saved ? "✓" : "+"}
+                </motion.span>
+              </AnimatePresence>
+            </motion.button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

@@ -1,0 +1,143 @@
+"use client";
+
+import { motion } from "framer-motion";
+import { FEATURED_ID, SETUPS, setupTotal } from "@/data/setups";
+import { money } from "@/lib/format";
+import { HotspotCanvas, useHotspots } from "./HotspotCanvas";
+import { ProductList } from "./ProductList";
+
+const EASE = [0.22, 1, 0.36, 1] as const;
+
+export function Hero() {
+  const setup = SETUPS.find((s) => s.id === FEATURED_ID) ?? SETUPS[0]!;
+  const hotspots = useHotspots();
+
+  return (
+    <section id="top" className="relative mx-auto max-w-[1440px] px-4 pt-6 pb-20 sm:px-8 lg:pt-4">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-10 lg:grid-cols-12 lg:gap-8">
+        {/* Masthead */}
+        <div className="flex flex-col lg:col-span-7 lg:pt-6">
+          <h1 className="sr-only">COZE — Issue 01: Spaces Worth Living In</h1>
+          <div aria-hidden className="flex overflow-hidden font-serif leading-[0.78] tracking-[-0.055em] text-[clamp(7.5rem,24vw,21rem)]">
+            {"COZE".split("").map((ch, i) => (
+              <motion.span
+                key={i}
+                className="inline-block"
+                initial={{ y: "105%", rotate: 6 }}
+                animate={{ y: "0%", rotate: 0 }}
+                transition={{ duration: 1.1, ease: EASE, delay: 0.08 * i }}
+              >
+                {ch}
+              </motion.span>
+            ))}
+          </div>
+
+          <motion.div
+            aria-hidden
+            className="mt-4 h-px origin-left bg-ink"
+            initial={{ scaleX: 0 }}
+            animate={{ scaleX: 1 }}
+            transition={{ duration: 1.2, ease: EASE, delay: 0.45 }}
+          />
+
+          <div aria-hidden className="mt-5 grid gap-x-8 gap-y-3 sm:grid-cols-[auto_1fr] sm:items-baseline">
+            <motion.p
+              className="font-mono text-[12px] text-muted"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ delay: 0.7 }}
+            >
+              Issue 01
+            </motion.p>
+            <div className="overflow-hidden">
+              <motion.p
+                className="font-serif text-[clamp(2.4rem,5.2vw,4.6rem)] leading-[0.95] tracking-[-0.03em]"
+                initial={{ y: "100%" }}
+                animate={{ y: "0%" }}
+                transition={{ duration: 1, ease: EASE, delay: 0.6 }}
+              >
+                Spaces Worth <em className="italic">Living In</em>
+              </motion.p>
+            </div>
+          </div>
+
+          <motion.div
+            className="mt-10 grid gap-6 sm:grid-cols-[1fr_auto] sm:items-end"
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.9, ease: EASE, delay: 0.9 }}
+          >
+            <p className="max-w-[46ch] text-[16px] leading-[1.65] text-muted">
+              Six rooms, photographed as they are lived in, with every lamp, chair and stoneware cup tagged.
+              Hover or tap a terracotta pin to see what it is and what it&rsquo;s made of, then add it to your own room.
+            </p>
+            <a
+              href="#rooms"
+              className="inline-flex h-12 items-center justify-center rounded-full border border-ink px-6 text-[14px] font-semibold transition-colors duration-200 hover:bg-ink hover:text-canvas"
+            >
+              Browse the six rooms
+            </a>
+          </motion.div>
+
+          <motion.nav
+            aria-label="In this issue"
+            className="mt-14 hidden lg:block"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 1, delay: 1.2 }}
+          >
+            <h2 className="font-serif text-[22px] italic text-muted">In this issue</h2>
+            <ul className="mt-3 grid grid-cols-2 gap-x-8 border-t border-line">
+              {SETUPS.map((s) => (
+                <li key={s.id} className="border-b border-line">
+                  <a
+                    href={`#room-${s.id}`}
+                    className="group flex items-baseline justify-between gap-4 py-3 transition-colors duration-200"
+                  >
+                    <span className="font-serif text-[24px] leading-none tracking-[-0.015em] transition-transform duration-300 ease-[var(--ease-editorial)] group-hover:translate-x-1.5 group-hover:text-accent">
+                      {s.title}
+                    </span>
+                    <span className="shrink-0 text-[12px] text-muted">{s.mood}</span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </motion.nav>
+        </div>
+
+        {/* Featured Space */}
+        <motion.div
+          id="featured"
+          className="scroll-mt-24 lg:col-span-5"
+          initial={{ opacity: 0, y: 40, rotate: 1.2 }}
+          animate={{ opacity: 1, y: 0, rotate: 0 }}
+          transition={{ duration: 1.2, ease: EASE, delay: 0.25 }}
+        >
+          <div className="relative">
+            <HotspotCanvas
+              setup={setup}
+              hotspots={hotspots}
+              priority
+              sizes="(min-width: 1024px) 40vw, 100vw"
+              className="rounded-[4px] shadow-lift lg:mx-auto lg:w-[min(100%,calc((100dvh-150px)*0.8))]"
+            />
+            <span className="absolute -top-3 left-4 z-30 rounded-full bg-accent px-3 py-1 font-mono text-[11px] text-[#F5F2EB]">
+              Featured space
+            </span>
+          </div>
+          <div className="mt-4 flex items-start justify-between gap-6">
+            <div>
+              <h2 className="font-serif text-[30px] leading-none tracking-[-0.02em]">{setup.title}</h2>
+              <p className="mt-1.5 text-[13.5px] text-muted">{setup.dateline}</p>
+            </div>
+            <p className="shrink-0 text-right font-mono text-[12px] leading-relaxed text-muted">
+              {setup.products.length} objects
+              <span className="block text-ink">{money(setupTotal(setup))}</span>
+            </p>
+          </div>
+          <ProductList setup={setup} hotspots={hotspots} compact />
+        </motion.div>
+      </div>
+    </section>
+  );
+}
