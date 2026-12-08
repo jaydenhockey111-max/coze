@@ -16,6 +16,7 @@
   --glass: rgba(245, 242, 235, 0.72);
   --glass-edge: rgba(24, 23, 21, 0.1);
   --paper: #f8f5ee; /* thermal receipt paper */
+  --daylight: rgba(238, 182, 104, 0.42); /* window beam on the plan */
   --glow: rgba(217, 93, 57, 0);
   --photo-filter: saturate(1) sepia(0) brightness(1);
   --photo-tint: 0;
@@ -35,6 +36,7 @@
   --glass: rgba(30, 27, 23, 0.7);
   --glass-edge: rgba(255, 190, 130, 0.14);
   --paper: #efe7d8;
+  --daylight: rgba(255, 176, 98, 0.2);
   --glow: rgba(232, 121, 79, 0.16);
   --photo-filter: saturate(0.95) sepia(0.42) brightness(0.72) contrast(1.08) hue-rotate(-8deg);
   --photo-tint: 0.55;

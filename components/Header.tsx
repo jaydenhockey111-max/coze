@@ -35,6 +35,7 @@ export function Header() {
 
         <nav aria-label="Sections" className="hidden items-center gap-7 text-[13.5px] font-medium text-muted lg:flex">
           <a className="transition-colors duration-200 hover:text-ink" href="#featured">Featured space</a>
+          <a className="transition-colors duration-200 hover:text-ink" href="#architect">Room architect</a>
           <a className="transition-colors duration-200 hover:text-ink" href="#rooms">The six rooms</a>
           <a className="transition-colors duration-200 hover:text-ink" href="#colophon">How it works</a>
         </nav>
