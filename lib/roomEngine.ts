@@ -1,18 +1,27 @@
 /**
  * COZE room engine: a deterministic layout and budget engine.
  *
- * Given a room (feet), its doors and windows, a style and a budget, it picks
- * catalog items that fit the money and the vibe, then places each one on a
- * collision-free footprint measured in inches.
+ * Given a floorplan (a closed loop of wall vertices in inches, any wall of
+ * which may bow into a curve), its doors and windows, a style and a budget,
+ * it picks catalog items that fit the money and the vibe, then places each
+ * one on a collision-free footprint inside the walls.
  *
  * Coordinate system (plan view, inches):
- *   origin = north-west corner, x runs east along the room width,
- *   y runs south along the room length. Rects are { x, y, w, h } where
- *   w is the x extent and h the y extent.
+ *   x runs right, y runs down. Vertices are listed clockwise on screen, so the
+ *   floor is always on the right-hand side of each wall as you walk it.
+ *   Wall `i` runs from vertex `i` to vertex `i + 1` and is named by the id of
+ *   its start vertex. `curveBulge` on a vertex bends its wall into a quadratic
+ *   Bézier: the bulge is how far, in inches, the wall's midpoint sits from the
+ *   straight chord. Positive bows outward (more floor), negative bows inward.
  *
- * Opening offsets are measured along their wall from the wall's start:
- *   north and south walls from the west corner, east and west walls from
- *   the north corner.
+ * Footprints are oriented boxes: { cx, cy, w, h, a } where `w` runs along the
+ *   wall the piece backs onto, `h` runs into the room, and `a` is the angle of
+ *   the wall in radians. Placement checks every box with point-in-polygon and
+ *   wall-crossing tests against the flattened outline (curves included), and
+ *   separating-axis tests between pieces.
+ *
+ * Opening offsets are measured along their wall from its start vertex, in the
+ *   wall's own direction. Doors and windows sit on straight walls only.
  *
  * The same spec and seed always produce the same layout. `shuffleRoom()`
  * advances the seed for a new variation.
@@ -28,13 +37,54 @@ import {
 
 /* ───────────────────────────── Types ───────────────────────────── */
 
-export type Wall = "north" | "east" | "south" | "west";
-export const WALLS: readonly Wall[] = ["north", "east", "south", "west"];
+export interface Pt {
+  x: number;
+  y: number;
+}
+
+/** One corner of the floorplan. `curveBulge` bends the wall that starts here. */
+export interface Vertex {
+  id: string;
+  x: number;
+  y: number;
+  curveBulge?: number;
+}
+
+/** A wall, derived from two consecutive vertices. */
+export interface Segment {
+  /** The id of the start vertex. */
+  id: string;
+  index: number;
+  a: Pt;
+  b: Pt;
+  /** Signed bulge in inches; 0 for a straight wall. */
+  bulge: number;
+  curved: boolean;
+  /** Straight-line distance from a to b. */
+  chord: number;
+  /** Length along the wall: the chord, or the arc for a curve. */
+  length: number;
+  /** Unit direction a → b. */
+  d: Pt;
+  /** Unit normal pointing into the room. */
+  n: Pt;
+  /** +1 for clockwise floorplans, −1 if the loop runs the other way. */
+  orient: 1 | -1;
+  /** Bézier control point (curves only, equal to the midpoint otherwise). */
+  control: Pt;
+  /** The point on the wall halfway along it. */
+  mid: Pt;
+  /** The wall flattened to a polyline, a → b inclusive. */
+  points: Pt[];
+  /** Radius of the circle through a, mid and b. Null for straight walls. */
+  radius: number | null;
+}
 
 export interface Opening {
   kind: "door" | "window";
-  wall: Wall;
-  /** Distance from the wall's start corner to the near edge of the opening. */
+  /** Id of the wall (its start vertex). */
+  wall: string;
+  /** Distance from the wall's start vertex to the near edge of the opening. */
   offsetInches: number;
   widthInches: number;
   /** Doors only. Defaults to "in", which reserves a swing square inside the room. */
@@ -42,8 +92,8 @@ export interface Opening {
 }
 
 export interface RoomSpec {
-  widthFt: number;
-  lengthFt: number;
+  /** The floorplan loop, inches. At least three vertices. */
+  vertices: Vertex[];
   openings: Opening[];
   /** A catalog style, or "Any" to mix every style. */
   style: Style | "Any";
@@ -61,6 +111,17 @@ export interface RoomSpec {
   exactIds?: string[];
 }
 
+/** An oriented box: centre, size along its own axes, angle in radians. */
+export interface OBox {
+  cx: number;
+  cy: number;
+  /** Extent along the wall (local x). */
+  w: number;
+  /** Extent into the room (local y). */
+  h: number;
+  a: number;
+}
+
 export interface Rect {
   x: number;
   y: number;
@@ -68,24 +129,23 @@ export interface Rect {
   h: number;
 }
 
-/** Degrees clockwise. 0 = back to the north wall, facing south. */
-export type Rotation = 0 | 90 | 180 | 270;
-
 export interface PlacedItem {
   item: CatalogItem;
-  /** Top-left corner of the footprint, inches from the north-west corner. */
+  /** The footprint. */
+  box: OBox;
+  /** Degrees clockwise. 0 = back to a wall running left to right, facing down the plan. */
+  angle: number;
+  /** Axis-aligned bounds of the footprint, for labels and quick checks. */
   x: number;
   y: number;
-  /** Footprint after rotation. */
   w: number;
   h: number;
-  rotation: Rotation;
-  /** The wall the item backs onto. Null for rugs. */
-  wall: Wall | null;
+  /** The wall id the item backs onto. Null for rugs. */
+  wall: string | null;
   /** For surface items, the id of the desk or storage piece it sits on. */
   onTopOf?: string;
   /** Footprint plus the working clearance in front of it (chair space, drawer pull). */
-  clearance: Rect;
+  clearance: OBox;
 }
 
 export interface SkippedSlot {
@@ -97,6 +157,14 @@ export interface RoomLayout {
   seed: number;
   style: Style | "Any";
   budget: number;
+  vertices: Vertex[];
+  segments: Segment[];
+  /** The floor outline, curves flattened. */
+  outline: Pt[];
+  /** Floor area in square inches. */
+  areaInches: number;
+  bounds: Rect;
+  /** Overall width and length of the floorplan's bounding box. */
   widthInches: number;
   lengthInches: number;
   openings: Opening[];
@@ -105,7 +173,7 @@ export interface RoomLayout {
   remaining: number;
   skipped: SkippedSlot[];
   /** Areas kept clear: door swings and landings. Useful for drawing. */
-  keepOut: Rect[];
+  keepOut: OBox[];
   /** Inputs that were clamped or dropped, in plain words. */
   warnings: string[];
 }
@@ -114,6 +182,12 @@ export interface RoomLayout {
 
 export const MIN_ROOM_FT = 6;
 export const MAX_ROOM_FT = 40;
+const MAX_IN = MAX_ROOM_FT * 12;
+
+export const DOOR_WIDTH = 32;
+export const WINDOW_WIDTH = 48;
+/** The shortest wall the engine and the drafting tools accept, inches. */
+export const MIN_WALL = 12;
 
 export const ftToIn = (ft: number) => Math.round(ft * 12);
 
@@ -125,44 +199,292 @@ export function formatFeetInches(inches: number): string {
   return `${ft}′ ${inch}″`;
 }
 
-/* ───────────────────────────── Geometry ───────────────────────────── */
+/* ───────────────────────────── Floorplan geometry ───────────────────────────── */
 
-export const intersects = (a: Rect, b: Rect) =>
-  a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+/** Line pieces per curved wall when flattening. */
+const CURVE_STEPS = 16;
 
-const inside = (r: Rect, W: number, L: number) =>
-  r.x >= 0 && r.y >= 0 && r.x + r.w <= W && r.y + r.h <= L;
+export function bezierPoint(a: Pt, c: Pt, b: Pt, t: number): Pt {
+  const u = 1 - t;
+  return { x: u * u * a.x + 2 * u * t * c.x + t * t * b.x, y: u * u * a.y + 2 * u * t * c.y + t * t * b.y };
+}
 
-const center = (r: Rect) => ({ cx: r.x + r.w / 2, cy: r.y + r.h / 2 });
+/** Shoelace area; positive when the loop runs clockwise on screen (y down). */
+export function signedArea(pts: readonly Pt[]): number {
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i]!;
+    const q = pts[(i + 1) % pts.length]!;
+    s += p.x * q.y - q.x * p.y;
+  }
+  return s / 2;
+}
 
-const dist = (a: Rect, b: Rect) => {
-  const p = center(a);
-  const q = center(b);
-  return Math.hypot(p.cx - q.cx, p.cy - q.cy);
-};
+/** Every wall of a floorplan, with its frame, flattened curve and measurements. */
+export function segmentsOf(vertices: readonly Vertex[]): Segment[] {
+  const n = vertices.length;
+  const orient: 1 | -1 = signedArea(vertices) < 0 ? -1 : 1;
+  return vertices.map((v, index) => {
+    const w = vertices[(index + 1) % n]!;
+    const a = { x: v.x, y: v.y };
+    const b = { x: w.x, y: w.y };
+    const chord = Math.hypot(b.x - a.x, b.y - a.y);
+    const d = chord > 0 ? { x: (b.x - a.x) / chord, y: (b.y - a.y) / chord } : { x: 1, y: 0 };
+    const nrm = { x: -d.y * orient, y: d.x * orient };
+    const bulge = v.curveBulge ?? 0;
+    const curved = Math.abs(bulge) >= 1;
+    const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    // The curve's midpoint sits half way to the control point, so the control is twice the bulge out.
+    const control = curved ? { x: m.x - nrm.x * 2 * bulge, y: m.y - nrm.y * 2 * bulge } : m;
+    const mid = curved ? { x: m.x - nrm.x * bulge, y: m.y - nrm.y * bulge } : m;
+    let points: Pt[] = [a, b];
+    let length = chord;
+    if (curved) {
+      points = Array.from({ length: CURVE_STEPS + 1 }, (_, k) => bezierPoint(a, control, b, k / CURVE_STEPS));
+      length = 0;
+      for (let k = 1; k < points.length; k++) {
+        length += Math.hypot(points[k]!.x - points[k - 1]!.x, points[k]!.y - points[k - 1]!.y);
+      }
+    }
+    const radius = curved ? (chord * chord) / 4 / (2 * Math.abs(bulge)) + Math.abs(bulge) / 2 : null;
+    return { id: v.id, index, a, b, bulge: curved ? bulge : 0, curved, chord, length, d, n: nrm, orient, control, mid, points, radius };
+  });
+}
 
-const ROTATION: Record<Wall, Rotation> = { north: 0, east: 90, south: 180, west: 270 };
+/** The floor outline as one closed polyline (curves flattened, no repeated closing point). */
+export const outlineOf = (segments: readonly Segment[]): Pt[] => segments.flatMap((s) => s.points.slice(0, -1));
 
-const wallLength = (wall: Wall, W: number, L: number) =>
-  wall === "north" || wall === "south" ? W : L;
+/** A point on a straight wall: `u` along it from its start, `v` into the room. */
+export const framePoint = (s: Segment, u: number, v: number): Pt => ({
+  x: s.a.x + s.d.x * u + s.n.x * v,
+  y: s.a.y + s.d.y * u + s.n.y * v,
+});
+
+/** A box in a straight wall's frame, as an oriented box in plan inches. */
+export function frameBox(s: Segment, u: number, v: number, along: number, deep: number): OBox {
+  const c = framePoint(s, u + along / 2, v + deep / 2);
+  return { cx: c.x, cy: c.y, w: along, h: deep, a: Math.atan2(s.orient * s.d.y, s.orient * s.d.x) };
+}
+
+export function pointInPolygon(p: Pt, poly: readonly Pt[]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i]!;
+    const b = poly[j]!;
+    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
+const cross = (o: Pt, a: Pt, b: Pt) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+
+/** True when two segments cross at a single interior point. Touching ends do not count. */
+export function segmentsCross(p1: Pt, p2: Pt, q1: Pt, q2: Pt): boolean {
+  const d1 = cross(q1, q2, p1);
+  const d2 = cross(q1, q2, p2);
+  const d3 = cross(p1, p2, q1);
+  const d4 = cross(p1, p2, q2);
+  return ((d1 > 1e-9 && d2 < -1e-9) || (d1 < -1e-9 && d2 > 1e-9)) && ((d3 > 1e-9 && d4 < -1e-9) || (d3 < -1e-9 && d4 > 1e-9));
+}
+
+/** Shortest distance from p to the segment ab. */
+export function pointSegmentDistance(p: Pt, a: Pt, b: Pt): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
+  return Math.hypot(p.x - (a.x + dx * t), p.y - (a.y + dy * t));
+}
+
+/** Corners of an oriented box, optionally pulled in by `inset` on every side. */
+export function corners(b: OBox, inset = 0): Pt[] {
+  const c = Math.cos(b.a);
+  const s = Math.sin(b.a);
+  const hw = Math.max(0, b.w / 2 - inset);
+  const hh = Math.max(0, b.h / 2 - inset);
+  return [
+    [-hw, -hh],
+    [hw, -hh],
+    [hw, hh],
+    [-hw, hh],
+  ].map(([u, v]) => ({ x: b.cx + u! * c - v! * s, y: b.cy + u! * s + v! * c }));
+}
+
+/** Separating-axis test. Boxes that only touch do not overlap. */
+export function boxesOverlap(A: OBox, B: OBox): boolean {
+  const ca = corners(A);
+  const cb = corners(B);
+  const axes = [A.a, A.a + Math.PI / 2, B.a, B.a + Math.PI / 2];
+  for (const t of axes) {
+    const ax = Math.cos(t);
+    const ay = Math.sin(t);
+    let minA = Infinity;
+    let maxA = -Infinity;
+    let minB = Infinity;
+    let maxB = -Infinity;
+    for (const p of ca) {
+      const v = p.x * ax + p.y * ay;
+      minA = Math.min(minA, v);
+      maxA = Math.max(maxA, v);
+    }
+    for (const p of cb) {
+      const v = p.x * ax + p.y * ay;
+      minB = Math.min(minB, v);
+      maxB = Math.max(maxB, v);
+    }
+    if (maxA <= minB + 0.01 || maxB <= minA + 0.01) return false;
+  }
+  return true;
+}
+
+function aabb(pts: readonly Pt[]): Rect {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const p of pts) {
+    x0 = Math.min(x0, p.x);
+    y0 = Math.min(y0, p.y);
+    x1 = Math.max(x1, p.x);
+    y1 = Math.max(y1, p.y);
+  }
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+/** A prepared floor outline for fast containment tests. */
+interface Floor {
+  outline: Pt[];
+  bounds: Rect;
+}
 
 /**
- * Maps a wall-local box to a room rect. `u` runs along the wall from its start
- * corner, `v` runs into the room from the wall, `along` and `deep` are the box's
- * size along and away from the wall.
+ * True when a box lies on the floor: every corner inside the outline, no wall
+ * (straight or curved) crossing any of its edges and no wall corner poking into
+ * it. Sitting flush against a wall is fine: the box is pulled in by a hair first.
  */
-function wallRect(wall: Wall, u: number, v: number, along: number, deep: number, W: number, L: number): Rect {
-  switch (wall) {
-    case "north":
-      return { x: u, y: v, w: along, h: deep };
-    case "south":
-      return { x: u, y: L - v - deep, w: along, h: deep };
-    case "west":
-      return { x: v, y: u, w: deep, h: along };
-    case "east":
-      return { x: W - v - deep, y: u, w: deep, h: along };
+function onFloor(box: OBox, floor: Floor): boolean {
+  const q = corners(box, 0.25);
+  const bb = aabb(q);
+  const fb = floor.bounds;
+  if (bb.x < fb.x || bb.y < fb.y || bb.x + bb.w > fb.x + fb.w || bb.y + bb.h > fb.y + fb.h) return false;
+  if (!q.every((p) => pointInPolygon(p, floor.outline))) return false;
+  const o = floor.outline;
+  for (let i = 0; i < o.length; i++) {
+    const a = o[i]!;
+    const b = o[(i + 1) % o.length]!;
+    if (Math.max(a.x, b.x) < bb.x || Math.min(a.x, b.x) > bb.x + bb.w) continue;
+    if (Math.max(a.y, b.y) < bb.y || Math.min(a.y, b.y) > bb.y + bb.h) continue;
+    for (let k = 0; k < 4; k++) if (segmentsCross(a, b, q[k]!, q[(k + 1) % 4]!)) return false;
+    if (pointInPolygon(a, q)) return false;
   }
+  return true;
 }
+
+/**
+ * Whether a floorplan can be drawn and furnished: at least three corners, no
+ * wall shorter than `MIN_WALL`, no curve deeper than half its chord, walls
+ * that never cross or touch each other, and a clockwise loop.
+ */
+export function isValidShape(vertices: readonly Vertex[]): boolean {
+  if (vertices.length < 3 || vertices.length > 32) return false;
+  if (!vertices.every((v) => Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.curveBulge ?? 0))) return false;
+  const segs = segmentsOf(vertices);
+  if (segs.some((s) => s.chord < MIN_WALL || Math.abs(s.bulge) > s.chord / 2 + 0.5)) return false;
+  const edges: { a: Pt; b: Pt; seg: number }[] = [];
+  segs.forEach((s) => {
+    for (let k = 1; k < s.points.length; k++) edges.push({ a: s.points[k - 1]!, b: s.points[k]!, seg: s.index });
+  });
+  const n = segs.length;
+  for (let i = 0; i < edges.length; i++) {
+    for (let j = i + 2; j < edges.length; j++) {
+      if (i === 0 && j === edges.length - 1) continue; // the loop closes here
+      const e = edges[i]!;
+      const f = edges[j]!;
+      if (segmentsCross(e.a, e.b, f.a, f.b)) return false;
+    }
+  }
+  // A corner must keep its distance from every wall it does not belong to.
+  for (let vi = 0; vi < n; vi++) {
+    const p = segs[vi]!.a;
+    const prev = (vi - 1 + n) % n;
+    for (const e of edges) {
+      if (e.seg === vi || e.seg === prev) continue;
+      if (pointSegmentDistance(p, e.a, e.b) < 6) return false;
+    }
+  }
+  return signedArea(outlineOf(segs)) > 0;
+}
+
+/* ───────────────────────────── Presets ───────────────────────────── */
+
+export interface RoomPreset {
+  key: "rectangle" | "l-shape" | "bay" | "curved";
+  label: string;
+  vertices: Vertex[];
+  door: { wall: string; offset: number };
+  window: { wall: string; offset: number };
+}
+
+/** A W × L rectangle with its top-left corner at the origin, ids nw, ne, se, sw. */
+export const rectangleVertices = (W: number, L: number): Vertex[] => [
+  { id: "nw", x: 0, y: 0 },
+  { id: "ne", x: W, y: 0 },
+  { id: "se", x: W, y: L },
+  { id: "sw", x: 0, y: L },
+];
+
+export const ROOM_PRESETS: readonly RoomPreset[] = [
+  {
+    key: "rectangle",
+    label: "Rectangle",
+    vertices: rectangleVertices(144, 174),
+    door: { wall: "se", offset: 94 },
+    window: { wall: "nw", offset: 50 },
+  },
+  {
+    key: "l-shape",
+    label: "L-Shape",
+    vertices: [
+      { id: "a", x: 0, y: 0 },
+      { id: "b", x: 216, y: 0 },
+      { id: "c", x: 216, y: 108 },
+      { id: "d", x: 120, y: 108 },
+      { id: "e", x: 120, y: 216 },
+      { id: "f", x: 0, y: 216 },
+    ],
+    door: { wall: "e", offset: 30 },
+    window: { wall: "a", offset: 84 },
+  },
+  {
+    key: "bay",
+    label: "Bay / Angled",
+    vertices: [
+      { id: "a", x: 0, y: 36 },
+      { id: "b", x: 48, y: 36 },
+      { id: "c", x: 66, y: 0 },
+      { id: "d", x: 126, y: 0 },
+      { id: "e", x: 144, y: 36 },
+      { id: "f", x: 192, y: 36 },
+      { id: "g", x: 192, y: 216 },
+      { id: "h", x: 36, y: 216 },
+      { id: "i", x: 0, y: 180 },
+    ],
+    door: { wall: "g", offset: 24 },
+    window: { wall: "c", offset: 6 },
+  },
+  {
+    key: "curved",
+    label: "Curved Studio",
+    vertices: [
+      { id: "a", x: 0, y: 0 },
+      { id: "b", x: 180, y: 0, curveBulge: 42 },
+      { id: "c", x: 180, y: 192 },
+      { id: "d", x: 0, y: 192 },
+    ],
+    door: { wall: "c", offset: 30 },
+    window: { wall: "a", offset: 66 },
+  },
+];
 
 /* ───────────────────────────── Seeded RNG ───────────────────────────── */
 
@@ -223,100 +545,130 @@ const prefersStorageTop = (i: CatalogItem) => /turntable|speaker|radio/i.test(i.
 
 function normalise(spec: RoomSpec) {
   const warnings: string[] = [];
-  const clampFt = (ft: number, label: string) => {
-    const safe = Number.isFinite(ft) ? ft : MIN_ROOM_FT;
-    const c = Math.min(MAX_ROOM_FT, Math.max(MIN_ROOM_FT, safe));
-    if (c !== ft) warnings.push(`${label} set to ${c} ft (allowed ${MIN_ROOM_FT}–${MAX_ROOM_FT} ft).`);
-    return c;
-  };
-  const W = ftToIn(clampFt(spec.widthFt, "Width"));
-  const L = ftToIn(clampFt(spec.lengthFt, "Length"));
 
+  let vertices: Vertex[] = spec.vertices
+    .filter((v) => Number.isFinite(v.x) && Number.isFinite(v.y))
+    .map((v) => {
+      const x = Math.min(MAX_IN, Math.max(0, Math.round(v.x)));
+      const y = Math.min(MAX_IN, Math.max(0, Math.round(v.y)));
+      const out: Vertex = { id: v.id, x, y };
+      if (v.curveBulge && Number.isFinite(v.curveBulge) && Math.round(v.curveBulge) !== 0) out.curveBulge = Math.round(v.curveBulge);
+      return out;
+    });
+  // Tame curves deeper than a half circle.
+  const raw = segmentsOf(vertices);
+  vertices = vertices.map((v, i) => {
+    const s = raw[i];
+    if (!s || !v.curveBulge) return v;
+    const cap = Math.floor(s.chord / 2);
+    if (Math.abs(v.curveBulge) <= cap) return v;
+    warnings.push("A curved wall was eased to a half circle.");
+    return { ...v, curveBulge: Math.sign(v.curveBulge) * cap };
+  });
+  if (vertices.length < 3 || Math.abs(signedArea(vertices)) < MIN_ROOM_FT * MIN_ROOM_FT * 144 * 0.5) {
+    warnings.push("The floorplan was too small to draw, so a 12 ft square stands in.");
+    vertices = rectangleVertices(144, 144);
+  }
+
+  const segments = segmentsOf(vertices);
+  const byId = new Map(segments.map((s) => [s.id, s]));
   const openings: Opening[] = [];
   for (const o of spec.openings) {
-    const len = wallLength(o.wall, W, L);
+    const s = byId.get(o.wall);
+    if (!s || s.curved) {
+      warnings.push(`A ${o.kind} was left off: it needs a straight wall.`);
+      continue;
+    }
+    const len = Math.floor(s.length);
     const width = Math.min(Math.max(12, Math.round(o.widthInches)), len);
     const offset = Math.min(Math.max(0, Math.round(o.offsetInches)), len - width);
-    if (width !== o.widthInches || offset !== o.offsetInches) {
-      warnings.push(`A ${o.kind} on the ${o.wall} wall was moved to fit the wall.`);
-    }
+    if (width !== o.widthInches || offset !== o.offsetInches) warnings.push(`A ${o.kind} was moved to fit its wall.`);
     openings.push({ ...o, widthInches: width, offsetInches: offset });
   }
 
+  const outline = outlineOf(segments);
+  const floor: Floor = { outline, bounds: aabb(outline) };
   const budget = Math.max(0, Math.floor(Number.isFinite(spec.budget) ? spec.budget : 0));
-  return { W, L, openings, budget, warnings };
+  return { vertices, segments, floor, openings, budget, warnings };
 }
 
-function keepOutZones(openings: Opening[], W: number, L: number) {
-  const doors: Rect[] = [];
-  const windows: Rect[] = [];
+function keepOutZones(openings: Opening[], byId: Map<string, Segment>) {
+  const doors: OBox[] = [];
+  const windows: OBox[] = [];
   for (const o of openings) {
+    const s = byId.get(o.wall);
+    if (!s) continue;
     if (o.kind === "door") {
       const depth = o.swing === "out" ? DOOR_LANDING : Math.max(o.widthInches, DOOR_LANDING);
-      doors.push(wallRect(o.wall, o.offsetInches, 0, o.widthInches, Math.min(depth, wallLength(perp(o.wall), W, L)), W, L));
+      doors.push(frameBox(s, o.offsetInches, 0, o.widthInches, depth));
     } else {
-      windows.push(wallRect(o.wall, o.offsetInches, 0, o.widthInches, WINDOW_ZONE, W, L));
+      windows.push(frameBox(s, o.offsetInches, 0, o.widthInches, WINDOW_ZONE));
     }
   }
   return { doors, windows };
 }
 
-const perp = (w: Wall): Wall => (w === "north" || w === "south" ? "east" : "north");
-
 /* ───────────────────────────── Placement ───────────────────────────── */
 
 interface Ctx {
-  W: number;
-  L: number;
+  floor: Floor;
+  segments: Segment[];
+  byId: Map<string, Segment>;
   openings: Opening[];
-  doors: Rect[];
-  windows: Rect[];
+  doors: OBox[];
+  windows: OBox[];
   placed: PlacedItem[];
   rng: () => number;
   jitter: number;
   /** Surface space used on each host, as [start, end] intervals along the host. */
   shelves: Map<string, [number, number][]>;
   /** Wall-local position of each placed floor item, for surface packing. */
-  local: Map<string, { wall: Wall; u: number; along: number; deep: number }>;
+  local: Map<string, { wall: string; u: number; along: number; deep: number }>;
+}
+
+const centreDist = (a: OBox, b: OBox) => Math.hypot(a.cx - b.cx, a.cy - b.cy);
+
+function finish(item: CatalogItem, box: OBox, clearance: OBox, wall: string | null, onTopOf?: string): PlacedItem {
+  const bb = aabb(corners(box));
+  let angle = Math.round(((box.a * 180) / Math.PI) * 100) / 100;
+  if (angle < 0) angle += 360;
+  const p: PlacedItem = { item, box, angle, x: bb.x, y: bb.y, w: bb.w, h: bb.h, wall, clearance };
+  if (onTopOf) p.onTopOf = onTopOf;
+  return p;
 }
 
 function bodies(ctx: Ctx) {
   return ctx.placed.filter((p) => p.item.mount !== "underlay" && p.item.mount !== "surface");
 }
 
-function fits(ctx: Ctx, item: CatalogItem, body: Rect, zone: Rect, ignore?: PlacedItem) {
-  const { W, L } = ctx;
-  if (!inside(body, W, L) || !inside(zone, W, L)) return false;
-  if (ctx.doors.some((d) => intersects(d, body))) return false;
+function fits(ctx: Ctx, item: CatalogItem, body: OBox, zone: OBox, ignore?: PlacedItem) {
+  if (!onFloor(body, ctx.floor) || !onFloor(zone, ctx.floor)) return false;
+  if (ctx.doors.some((d) => boxesOverlap(d, body))) return false;
   // A desk's knee space is where the chair goes, so it must not sit in a door swing either.
-  if (item.category === "desk" && ctx.doors.some((d) => intersects(d, zone))) return false;
-  if (item.tall && ctx.windows.some((w) => intersects(w, body))) return false;
+  if (item.category === "desk" && ctx.doors.some((d) => boxesOverlap(d, zone))) return false;
+  if (item.tall && ctx.windows.some((w) => boxesOverlap(w, body))) return false;
   for (const p of bodies(ctx)) {
     if (p === ignore) continue;
-    if (intersects(p, body) || intersects(p.clearance, body) || intersects(p, zone)) return false;
+    if (boxesOverlap(p.box, body) || boxesOverlap(p.clearance, body) || boxesOverlap(p.box, zone)) return false;
   }
   return true;
 }
 
 /** Higher is better. Encodes the "good room" rules per category. */
-function score(ctx: Ctx, item: CatalogItem, wall: Wall, u: number, body: Rect): number {
-  const { W, L, openings, placed } = ctx;
-  const len = wallLength(wall, W, L);
-  const along = wall === "north" || wall === "south" ? body.w : body.h;
+function score(ctx: Ctx, item: CatalogItem, s: Segment, u: number, body: OBox): number {
+  const { openings, placed } = ctx;
+  const len = s.length;
+  const along = body.w;
   const mid = u + along / 2;
-  const onWall = openings.filter((o) => o.wall === wall);
+  const onWall = openings.filter((o) => o.wall === s.id);
   const windowsHere = onWall.filter((o) => o.kind === "window");
   const doorHere = onWall.some((o) => o.kind === "door");
-  const corner = u === 0 || u + along === len ? 6 : 0;
-  let s = ctx.rng() * ctx.jitter;
+  const corner = u === 0 || Math.abs(u + along - len) < 0.5 ? 6 : 0;
+  let sc = ctx.rng() * ctx.jitter;
 
   const nearestWindow = () => {
     let best = Infinity;
-    for (const o of openings) {
-      if (o.kind !== "window") continue;
-      const r = wallRect(o.wall, o.offsetInches, 0, o.widthInches, 1, W, L);
-      best = Math.min(best, dist(r, body));
-    }
+    for (const w of ctx.windows) best = Math.min(best, centreDist(w, body));
     return best;
   };
 
@@ -324,73 +676,73 @@ function score(ctx: Ctx, item: CatalogItem, wall: Wall, u: number, body: Rect): 
     case "desk": {
       // Daylight first: under a window, else side-lit from a neighbouring wall.
       const under = windowsHere.find((o) => mid >= o.offsetInches && mid <= o.offsetInches + o.widthInches);
-      if (under) s += 40 - Math.abs(mid - (under.offsetInches + under.widthInches / 2)) * 0.3;
-      else if (Number.isFinite(nearestWindow())) s += 20 - nearestWindow() * 0.1;
-      if (doorHere) s -= 10;
-      s += corner * 0.5;
+      if (under) sc += 40 - Math.abs(mid - (under.offsetInches + under.widthInches / 2)) * 0.3;
+      else if (Number.isFinite(nearestWindow())) sc += 20 - nearestWindow() * 0.1;
+      if (doorHere) sc -= 10;
+      sc += corner * 0.5;
       break;
     }
     case "bed_sofa": {
       // Centred on a calm wall: no door, ideally no window.
-      s += 30 - Math.abs(mid - len / 2) * 0.2;
-      if (doorHere) s -= 25;
-      if (windowsHere.length) s -= 8;
+      sc += 30 - Math.abs(mid - len / 2) * 0.2;
+      if (doorHere) sc -= 25;
+      if (windowsHere.length) sc -= 8;
       const desk = placed.find((p) => p.item.category === "desk");
-      if (desk) s += Math.min(dist(desk, body), 180) * 0.05;
+      if (desk) sc += Math.min(centreDist(desk.box, body), 180) * 0.05;
       break;
     }
     case "storage": {
-      s += corner * 2;
-      if (doorHere) s -= 6;
+      sc += corner * 2;
+      if (doorHere) sc -= 6;
       const desk = placed.find((p) => p.item.category === "desk");
-      if (desk && item.widthInches < 24) s += 20 - dist(desk, body) * 0.15; // drawer pedestals live by the desk
+      if (desk && item.widthInches < 24) sc += 20 - centreDist(desk.box, body) * 0.15; // drawer pedestals live by the desk
       break;
     }
     case "lighting": {
       // Floor lamps go in a corner beside something to read on.
-      s += corner * 3;
+      sc += corner * 3;
       const seat = placed.find((p) => p.item.category === "bed_sofa" || (p.item.category === "seating" && p.item.mount === "floor"));
-      if (seat) s += 20 - dist(seat, body) * 0.15;
+      if (seat) sc += 20 - centreDist(seat.box, body) * 0.15;
       break;
     }
     case "seating": {
-      s += corner;
+      sc += corner;
       const lamp = placed.find((p) => p.item.category === "lighting" && p.item.mount === "floor");
-      if (lamp) s += 10 - dist(lamp, body) * 0.1;
+      if (lamp) sc += 10 - centreDist(lamp.box, body) * 0.1;
       break;
     }
     case "tech_decor": {
       // Plants chase the light.
       const w = nearestWindow();
-      s += Number.isFinite(w) ? 30 - w * 0.2 : corner;
+      sc += Number.isFinite(w) ? 30 - w * 0.2 : corner;
       break;
     }
     case "rug":
       break;
   }
-  return s;
+  return sc;
 }
 
+/** Backs a piece onto the best free stretch of any straight wall, angled walls included. */
 function placeOnWall(ctx: Ctx, item: CatalogItem): PlacedItem | null {
-  const { W, L } = ctx;
   const along = item.widthInches;
   const deep = item.depthInches;
   const front = FRONT_CLEARANCE[item.category];
-  let best: { s: number; p: PlacedItem; wall: Wall; u: number } | null = null;
+  let best: { s: number; p: PlacedItem; wall: string; u: number } | null = null;
 
-  for (const wall of WALLS) {
-    const len = wallLength(wall, W, L);
+  for (const seg of ctx.segments) {
+    if (seg.curved) continue;
+    const len = seg.length;
     if (along > len) continue;
-    const us = new Set<number>([0, len - along]);
-    for (let u = 0; u <= len - along; u += 3) us.add(u);
+    const last = Math.floor((len - along) * 100) / 100;
+    const us = new Set<number>([0, last]);
+    for (let u = 0; u <= last; u += 3) us.add(u);
     for (const u of us) {
-      const body = wallRect(wall, u, 0, along, deep, W, L);
-      const clearance = wallRect(wall, u, 0, along, deep + front, W, L);
+      const body = frameBox(seg, u, 0, along, deep);
+      const clearance = frameBox(seg, u, 0, along, deep + front);
       if (!fits(ctx, item, body, clearance)) continue;
-      const s = score(ctx, item, wall, u, body);
-      if (!best || s > best.s) {
-        best = { s, wall, u, p: { item, ...body, rotation: ROTATION[wall], wall, clearance } };
-      }
+      const s = score(ctx, item, seg, u, body);
+      if (!best || s > best.s) best = { s, wall: seg.id, u, p: finish(item, body, clearance, seg.id) };
     }
   }
   if (!best) return null;
@@ -402,33 +754,34 @@ function placeOnWall(ctx: Ctx, item: CatalogItem): PlacedItem | null {
 function placeTucked(ctx: Ctx, item: CatalogItem): PlacedItem | null {
   const desk = ctx.placed.find((p) => p.item.category === "desk");
   const loc = desk && ctx.local.get(desk.item.id);
-  if (!desk || !loc) return placeOnWall(ctx, item); // no desk: stand it against a wall
+  const seg = loc && ctx.byId.get(loc.wall);
+  if (!desk || !loc || !seg) return placeOnWall(ctx, item); // no desk: stand it against a wall
   const along = Math.min(item.widthInches, loc.along);
   const u = loc.u + (loc.along - along) / 2;
   const v = Math.max(0, loc.deep - TUCK);
-  const body = wallRect(loc.wall, u, v, along, item.depthInches, ctx.W, ctx.L);
-  if (!inside(body, ctx.W, ctx.L)) return null;
+  const body = frameBox(seg, u, v, along, item.depthInches);
+  if (!onFloor(body, ctx.floor)) return null;
   // The chair lives inside the desk's own clearance, so only check other pieces.
   for (const p of bodies(ctx)) {
     if (p === desk) continue;
-    if (intersects(p, body) || intersects(p.clearance, body)) return null;
+    if (boxesOverlap(p.box, body) || boxesOverlap(p.clearance, body)) return null;
   }
-  if (ctx.doors.some((d) => intersects(d, body))) return null;
-  return { item, ...body, rotation: desk.rotation, wall: loc.wall, clearance: body };
+  if (ctx.doors.some((d) => boxesOverlap(d, body))) return null;
+  return finish(item, body, body, loc.wall);
 }
 
 function placeOnSurface(ctx: Ctx, item: CatalogItem): PlacedItem | null {
   const hosts = ctx.placed
     .filter((p) => (p.item.category === "desk" || p.item.category === "storage") && ctx.local.has(p.item.id))
     .sort((a, b) => {
-      const pref = (p: PlacedItem) =>
-        (p.item.category === "storage") === prefersStorageTop(item) ? 0 : 1;
+      const pref = (p: PlacedItem) => ((p.item.category === "storage") === prefersStorageTop(item) ? 0 : 1);
       return pref(a) - pref(b);
     });
 
   for (const host of hosts) {
     const loc = ctx.local.get(host.item.id);
-    if (!loc || item.depthInches > loc.deep || item.widthInches + 2 > loc.along) continue;
+    const seg = loc && ctx.byId.get(loc.wall);
+    if (!loc || !seg || item.depthInches > loc.deep || item.widthInches + 2 > loc.along) continue;
     const used = ctx.shelves.get(host.item.id) ?? [];
     const w = item.widthInches;
     const centre = Math.round((loc.along - w) / 2);
@@ -440,34 +793,34 @@ function placeOnSurface(ctx: Ctx, item: CatalogItem): PlacedItem | null {
       if (used.some(([a, b]) => t < b + 1 && t + w + 1 > a)) continue;
       used.push([t, t + w]);
       ctx.shelves.set(host.item.id, used);
-      const body = wallRect(loc.wall, loc.u + t, 1, w, item.depthInches, ctx.W, ctx.L);
-      return { item, ...body, rotation: host.rotation, wall: loc.wall, onTopOf: host.item.id, clearance: body };
+      const body = frameBox(seg, loc.u + t, 1, w, item.depthInches);
+      return finish(item, body, body, loc.wall, host.item.id);
     }
   }
   return null;
 }
 
-/** Rugs float: centred under the sofa or bed if there is one, else under the desk zone, else the room. */
+/** Rugs float: centred under the sofa or bed if there is one, else under the desk zone, else the floor. */
 function placeRug(ctx: Ctx, item: CatalogItem): PlacedItem | null {
-  const { W, L } = ctx;
+  const { bounds } = ctx.floor;
   const anchor =
-    ctx.placed.find((p) => p.item.category === "bed_sofa") ??
-    ctx.placed.find((p) => p.item.category === "desk");
-  const target: Rect = anchor ? anchor.clearance : { x: 0, y: 0, w: W, h: L };
-  const { cx, cy } = center(target);
+    ctx.placed.find((p) => p.item.category === "bed_sofa") ?? ctx.placed.find((p) => p.item.category === "desk");
+  const cx = anchor ? anchor.clearance.cx : bounds.x + bounds.w / 2;
+  const cy = anchor ? anchor.clearance.cy : bounds.y + bounds.h / 2;
   let best: { s: number; p: PlacedItem } | null = null;
 
   for (const turned of [false, true]) {
     const w = turned ? item.depthInches : item.widthInches;
     const h = turned ? item.widthInches : item.depthInches;
-    if (w > W || h > L) continue;
-    for (let x = 0; x <= W - w; x += 6) {
-      for (let y = 0; y <= L - h; y += 6) {
-        const r = { x, y, w, h };
-        if (ctx.doors.some((d) => intersects(d, r))) continue; // a door must never catch on a rug
-        const c = center(r);
-        const s = -Math.hypot(c.cx - cx, c.cy - cy) + ctx.rng() * ctx.jitter;
-        if (!best || s > best.s) best = { s, p: { item, ...r, rotation: turned ? 90 : 0, wall: null, clearance: r } };
+    if (w > bounds.w || h > bounds.h) continue;
+    for (let x = bounds.x; x <= bounds.x + bounds.w - w; x += 6) {
+      for (let y = bounds.y; y <= bounds.y + bounds.h - h; y += 6) {
+        // Rugs lie square to the sheet; an angled rug reads as a mistake on a plan.
+        const box: OBox = { cx: x + w / 2, cy: y + h / 2, w: item.widthInches, h: item.depthInches, a: turned ? Math.PI / 2 : 0 };
+        if (ctx.doors.some((d) => boxesOverlap(d, box))) continue; // a door must never catch on a rug
+        if (!onFloor(box, ctx.floor)) continue;
+        const s = -Math.hypot(box.cx - cx, box.cy - cy) + ctx.rng() * ctx.jitter;
+        if (!best || s > best.s) best = { s, p: finish(item, box, box, null) };
       }
     }
   }
@@ -508,11 +861,13 @@ function rank(cands: CatalogItem[], target: number) {
 
 export function generateRoom(spec: RoomSpec): RoomLayout {
   const seed = (spec.seed ?? 0) >>> 0;
-  const { W, L, openings, budget, warnings } = normalise(spec);
-  const { doors, windows } = keepOutZones(openings, W, L);
+  const { vertices, segments, floor, openings, budget, warnings } = normalise(spec);
+  const byId = new Map(segments.map((s) => [s.id, s]));
+  const { doors, windows } = keepOutZones(openings, byId);
   const ctx: Ctx = {
-    W,
-    L,
+    floor,
+    segments,
+    byId,
     openings,
     doors,
     windows,
@@ -602,8 +957,13 @@ export function generateRoom(spec: RoomSpec): RoomLayout {
     seed,
     style: spec.style,
     budget,
-    widthInches: W,
-    lengthInches: L,
+    vertices,
+    segments,
+    outline: floor.outline,
+    areaInches: Math.abs(signedArea(floor.outline)),
+    bounds: floor.bounds,
+    widthInches: floor.bounds.w,
+    lengthInches: floor.bounds.h,
     openings,
     placed: ctx.placed,
     total,
@@ -625,9 +985,7 @@ export function shuffleRoom(
 ): RoomLayout {
   const prevSeed = typeof previous === "number" ? previous : previous?.seed ?? spec.seed ?? 0;
   const lockedIds =
-    options.keepItems && typeof previous === "object"
-      ? previous.placed.map((p) => p.item.id)
-      : spec.lockedIds;
+    options.keepItems && typeof previous === "object" ? previous.placed.map((p) => p.item.id) : spec.lockedIds;
   return generateRoom({ ...spec, seed: nextSeed(prevSeed), lockedIds });
 }
 
@@ -639,7 +997,7 @@ export function findCollisions(layout: RoomLayout): [string, string][] {
     for (let j = i + 1; j < floor.length; j++) {
       const a = floor[i];
       const b = floor[j];
-      if (!a || !b || !intersects(a, b)) continue;
+      if (!a || !b || !boxesOverlap(a.box, b.box)) continue;
       // A task chair is meant to slide under its desk.
       const tucked =
         (a.item.mount === "tuck" && b.item.category === "desk") ||
@@ -648,6 +1006,12 @@ export function findCollisions(layout: RoomLayout): [string, string][] {
     }
   }
   return hits;
+}
+
+/** Every placed piece whose footprint leaves the floor or crosses a wall. Empty for any layout the engine produced. */
+export function findWallClips(layout: RoomLayout): string[] {
+  const floor: Floor = { outline: layout.outline, bounds: layout.bounds };
+  return layout.placed.filter((p) => !onFloor(p.box, floor)).map((p) => p.item.id);
 }
 
 /** Comma-separated ids for `?room=` share links. */

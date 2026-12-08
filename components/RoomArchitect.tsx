@@ -17,12 +17,23 @@ import { money } from "@/lib/format";
 import { BLUEPRINT_KEYS, decodeBlueprint, encodeBlueprint } from "@/lib/roomBlueprint";
 import { catalogPhoto } from "@/lib/roomItems";
 import {
+  DOOR_WIDTH,
+  ROOM_PRESETS,
+  WINDOW_WIDTH,
+  bezierPoint,
   formatFeetInches,
+  framePoint,
   generateRoom,
+  isValidShape,
   nextSeed,
+  pointSegmentDistance,
+  segmentsOf,
   type Opening,
   type PlacedItem,
-  type Wall,
+  type Pt,
+  type RoomPreset,
+  type Segment,
+  type Vertex,
 } from "@/lib/roomEngine";
 import { BudgetOptimizer } from "./BudgetOptimizer";
 import { Photo } from "./Photo";
@@ -33,26 +44,20 @@ import { useRoom } from "./RoomProvider";
 const EASE = [0.22, 1, 0.36, 1] as const;
 const SPRING = { type: "spring", stiffness: 420, damping: 32 } as const;
 
-/** The drafting limits the user asked for: 6 to 24 ft, in 6-inch steps. */
-const MIN_FT = 6;
+/** The drafting sheet: corners live between 0 and 24 ft, on a 6-inch grid. */
 const MAX_FT = 24;
-const STEP_FT = 0.5;
 const MAX_IN = MAX_FT * 12;
+const SNAP = 6;
 
 /** Wall thickness drawn outside the room line, inches. */
 const T = 6;
-/** Sheet margins around the 24 ft drafting limit, inches. */
-const PAD_L = 46;
-const PAD_T = 46;
-const PAD_R = 22;
-const PAD_B = 22;
-const VB_X = -PAD_L;
-const VB_Y = -PAD_T;
-const VB_W = PAD_L + MAX_IN + PAD_R;
-const VB_H = PAD_T + MAX_IN + PAD_B;
+/** Sheet margin around the 24 ft drafting limit, inches. Room for wall tags on every side. */
+const PAD = 46;
+const VB_X = -PAD;
+const VB_Y = -PAD;
+const VB_W = PAD * 2 + MAX_IN;
+const VB_H = PAD * 2 + MAX_IN;
 
-const DOOR_WIDTH = 32;
-const WINDOW_WIDTH = 48;
 /** Gap kept between a door and a window that share a wall. */
 const FIXTURE_GAP = 6;
 /** How deep the daylight beam reaches into the room. */
@@ -75,81 +80,90 @@ const CATEGORY_LABEL: Record<CatalogCategory, string> = {
   tech_decor: "Tech and decor",
 };
 
-const WALL_NAME: Record<Wall, string> = { north: "top", east: "right", south: "bottom", west: "left" };
-const NEXT_WALL: Record<Wall, Wall> = { north: "east", east: "south", south: "west", west: "north" };
+const DEFAULT_PRESET = ROOM_PRESETS[0]!;
 
 /* ───────────────────────────── Geometry ───────────────────────────── */
 
-type Pt = { x: number; y: number };
 interface Fixture {
-  wall: Wall;
+  /** The wall's id (its start vertex). */
+  wall: string;
   /** Desired distance from the wall's start corner to the near edge, inches. */
   offset: number;
 }
 
-const snapFt = (ft: number) => Math.min(MAX_FT, Math.max(MIN_FT, Math.round(ft / STEP_FT) * STEP_FT));
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
-const wallLen = (wall: Wall, W: number, L: number) => (wall === "north" || wall === "south" ? W : L);
-
-/** Wall-local (u along the wall from its start corner, v into the room) to plan inches. */
-function wp(wall: Wall, u: number, v: number, W: number, L: number): Pt {
-  switch (wall) {
-    case "north":
-      return { x: u, y: v };
-    case "south":
-      return { x: u, y: L - v };
-    case "west":
-      return { x: v, y: u };
-    case "east":
-      return { x: W - v, y: u };
-  }
-}
-
-/** Axis-aligned box spanning two wall-local corners. */
-function wallBox(wall: Wall, u1: number, v1: number, u2: number, v2: number, W: number, L: number) {
-  const a = wp(wall, u1, v1, W, L);
-  const b = wp(wall, u2, v2, W, L);
-  return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
-}
+const snap = (n: number) => clamp(Math.round(n / SNAP) * SNAP, 0, MAX_IN);
 
 const poly = (pts: Pt[]) => pts.map((p) => `${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(" ");
 
-/** Nearest wall to a point, and the position along it. */
-function nearestWall(p: Pt, W: number, L: number): { wall: Wall; u: number } {
-  const cx = clamp(p.x, 0, W);
-  const cy = clamp(p.y, 0, L);
-  const options: { wall: Wall; d: number; u: number }[] = [
-    { wall: "north", d: Math.hypot(p.x - cx, p.y), u: p.x },
-    { wall: "south", d: Math.hypot(p.x - cx, p.y - L), u: p.x },
-    { wall: "west", d: Math.hypot(p.x, p.y - cy), u: p.y },
-    { wall: "east", d: Math.hypot(p.x - W, p.y - cy), u: p.y },
-  ];
-  options.sort((a, b) => a.d - b.d);
-  const best = options[0]!;
-  return { wall: best.wall, u: best.u };
+/** The floor outline as an SVG path, with true quadratic curves. */
+function roomPath(segs: readonly Segment[]): string {
+  if (segs.length === 0) return "";
+  const first = segs[0]!;
+  let d = `M ${first.a.x} ${first.a.y}`;
+  for (const s of segs) {
+    d += s.curved ? ` Q ${s.control.x.toFixed(2)} ${s.control.y.toFixed(2)} ${s.b.x} ${s.b.y}` : ` L ${s.b.x} ${s.b.y}`;
+  }
+  return `${d} Z`;
+}
+
+/** Nearest straight wall to a point, and the position along it. */
+function nearestWall(p: Pt, segs: readonly Segment[]): { seg: Segment; u: number } | null {
+  let best: { seg: Segment; u: number; d: number } | null = null;
+  for (const s of segs) {
+    if (s.curved) continue;
+    const d = pointSegmentDistance(p, s.a, s.b);
+    if (!best || d < best.d) {
+      const u = clamp((p.x - s.a.x) * s.d.x + (p.y - s.a.y) * s.d.y, 0, s.length);
+      best = { seg: s, u, d };
+    }
+  }
+  return best && { seg: best.seg, u: best.u };
 }
 
 /**
- * Clamps a fixture onto its wall and, if it shares the wall with `other`,
- * slides it to the nearest free side. Returns null only when it cannot fit.
+ * Seats a fixture on a straight wall: falls back to the longest straight wall if
+ * its own is gone or curved, clamps it onto the wall and, if it shares the wall
+ * with `other`, slides it to the nearest free side.
  */
-function seat(f: Fixture, width: number, W: number, L: number, other?: Opening): Opening {
-  const len = wallLen(f.wall, W, L);
+function seat(
+  f: Fixture,
+  width: number,
+  kind: Opening["kind"],
+  segs: readonly Segment[],
+  other?: Opening,
+): Opening | null {
+  let s = segs.find((x) => x.id === f.wall && !x.curved);
+  let offset = f.offset;
+  if (!s) {
+    s = [...segs].filter((x) => !x.curved).sort((a, b) => b.length - a.length)[0];
+    if (!s) return null;
+    offset = (s.length - width) / 2;
+  }
+  const len = Math.floor(s.length);
   const w = Math.min(width, len);
   const max = len - w;
-  const offset = clamp(Math.round(f.offset), 0, max);
-  const base: Opening = { kind: "door", wall: f.wall, offsetInches: offset, widthInches: w };
-  if (!other || other.wall !== f.wall) return base;
+  const clamped = clamp(Math.round(offset), 0, max);
+  const base: Opening = { kind, wall: s.id, offsetInches: clamped, widthInches: w };
+  if (!other || other.wall !== s.id) return base;
   const a0 = other.offsetInches - FIXTURE_GAP;
   const a1 = other.offsetInches + other.widthInches + FIXTURE_GAP;
-  if (offset + w <= a0 || offset >= a1) return base;
-  const before = a0 - w;
-  const after = a1;
-  const cands = [before, after].filter((c) => c >= 0 && c <= max);
+  if (clamped + w <= a0 || clamped >= a1) return base;
+  const cands = [a0 - w, a1].filter((c) => c >= 0 && c <= max);
   if (cands.length === 0) return base; // Wall too short for both: let them share it.
-  cands.sort((p, q) => Math.abs(p - offset) - Math.abs(q - offset));
+  cands.sort((p, q) => Math.abs(p - clamped) - Math.abs(q - clamped));
   return { ...base, offsetInches: cands[0]! };
 }
+
+const sameShape = (a: readonly Vertex[], b: readonly Vertex[]) =>
+  a.length === b.length &&
+  a.every((v, i) => {
+    const w = b[i]!;
+    return v.x === w.x && v.y === w.y && (v.curveBulge ?? 0) === (w.curveBulge ?? 0);
+  });
+
+/** Wall length for callouts: the arc for a curve, the chord for a straight wall. */
+const wallLabel = (s: Segment) => (s.curved ? `⌒ ${formatFeetInches(s.length)}` : formatFeetInches(s.length));
 
 /* ───────────────────────────── Thumbnails ───────────────────────────── */
 
@@ -243,7 +257,8 @@ function Chips<T extends string | number>({
 
 /* ───────────────────────────── Plan pieces ───────────────────────────── */
 
-type DragKind = "e" | "s" | "se" | "door" | "window";
+/** "door", "window", `v:{vertex id}` for a corner or `b:{wall id}` for a bend handle. */
+type DragKey = string;
 
 function Furniture({
   p,
@@ -264,15 +279,16 @@ function Furniture({
   onHover: (id: string | null) => void;
   onSelect: (id: string) => void;
 }) {
-  const { item } = p;
+  const { item, box } = p;
   const round = item.category === "lighting" || (item.category === "tech_decor" && item.mount === "floor");
   const rug = item.mount === "underlay";
   const surface = item.mount === "surface";
-  const r = Math.min(p.w, p.h) / 2;
+  const r = Math.min(box.w, box.h) / 2;
   const stroke = lit ? "stroke-accent" : rug ? "stroke-muted" : "stroke-ink";
   const fill = lit ? "fill-accent/15" : rug ? "fill-[url(#rug-hatch)]" : surface ? "fill-canvas" : "fill-surface";
   const small = px(1) > 0.7; // under ~1.4 px per inch, as on phones
   const tagR = px(surface || small ? 6.5 : 9);
+  const e = 2; // front edge inset
 
   return (
     <motion.g
@@ -282,12 +298,12 @@ function Furniture({
       exit={{ opacity: 0, scale: 0.6 }}
       transition={SPRING}
       style={{ transformBox: "fill-box", transformOrigin: "center" }}
-      onPointerEnter={(e) => e.pointerType === "mouse" && onHover(item.id)}
-      onPointerLeave={(e) => e.pointerType === "mouse" && onHover(null)}
+      onPointerEnter={(ev) => ev.pointerType === "mouse" && onHover(item.id)}
+      onPointerLeave={(ev) => ev.pointerType === "mouse" && onHover(null)}
       onClick={() => onSelect(item.id)}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
+      onKeyDown={(ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
           onSelect(item.id);
         }
       }}
@@ -300,40 +316,45 @@ function Furniture({
       className="cursor-pointer outline-none"
     >
       <title>{`${item.brand} ${item.name}, ${money(item.price)}`}</title>
-      {round ? (
-        <motion.circle
-          initial={false}
-          animate={{ cx: p.x + p.w / 2, cy: p.y + p.h / 2, r }}
-          transition={SPRING}
-          className={`${fill} ${stroke}`}
-          strokeWidth={lit ? 1.6 : 1}
-          vectorEffect="non-scaling-stroke"
-        />
-      ) : (
-        <motion.rect
-          initial={false}
-          animate={{ x: p.x, y: p.y, width: p.w, height: p.h }}
-          transition={SPRING}
-          rx={rug ? 0 : 1.5}
-          className={`${fill} ${stroke}`}
-          strokeWidth={lit ? 1.6 : surface ? 0.75 : 1}
-          strokeDasharray={rug ? "4 3" : undefined}
-          vectorEffect="non-scaling-stroke"
-        />
-      )}
-      {/* Front edge: the side that faces into the room. */}
-      {p.wall && !rug && !round && (
-        <motion.path
-          initial={false}
-          animate={{ d: frontEdge(p) }}
-          transition={SPRING}
-          className={stroke}
-          strokeWidth={2}
-          vectorEffect="non-scaling-stroke"
-          fill="none"
-        />
-      )}
-      <motion.g initial={false} animate={{ x: p.x + p.w / 2, y: p.y + p.h / 2 }} transition={SPRING}>
+      <motion.g initial={false} animate={{ x: box.cx, y: box.cy }} transition={SPRING}>
+        {/* The footprint turns with its wall, so pieces sit square to angled walls. */}
+        <g transform={`rotate(${p.angle})`}>
+          {round ? (
+            <motion.circle
+              initial={false}
+              animate={{ r }}
+              transition={SPRING}
+              cx={0}
+              cy={0}
+              className={`${fill} ${stroke}`}
+              strokeWidth={lit ? 1.6 : 1}
+              vectorEffect="non-scaling-stroke"
+            />
+          ) : (
+            <motion.rect
+              initial={false}
+              animate={{ x: -box.w / 2, y: -box.h / 2, width: box.w, height: box.h }}
+              transition={SPRING}
+              rx={rug ? 0 : 1.5}
+              className={`${fill} ${stroke}`}
+              strokeWidth={lit ? 1.6 : surface ? 0.75 : 1}
+              strokeDasharray={rug ? "4 3" : undefined}
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
+          {/* Front edge: the side that faces into the room. */}
+          {p.wall && !rug && !round && (
+            <line
+              x1={-box.w / 2 + e}
+              y1={box.h / 2 - e}
+              x2={box.w / 2 - e}
+              y2={box.h / 2 - e}
+              className={stroke}
+              strokeWidth={2}
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
+        </g>
         {selected && (
           <circle r={tagR + px(4)} className="fill-none stroke-accent" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
         )}
@@ -351,70 +372,44 @@ function Furniture({
   );
 }
 
-function frontEdge(p: PlacedItem): string {
-  const i = 2;
-  switch (p.wall) {
-    case "north":
-      return `M ${p.x + i} ${p.y + p.h - i} L ${p.x + p.w - i} ${p.y + p.h - i}`;
-    case "south":
-      return `M ${p.x + i} ${p.y + i} L ${p.x + p.w - i} ${p.y + i}`;
-    case "west":
-      return `M ${p.x + p.w - i} ${p.y + i} L ${p.x + p.w - i} ${p.y + p.h - i}`;
-    case "east":
-      return `M ${p.x + i} ${p.y + i} L ${p.x + i} ${p.y + p.h - i}`;
-    default:
-      return "";
+/** Where a wall's length tag sits: outside the wall, turned to read along it (never upside down). */
+function tagGeometry(s: Segment, px: (n: number) => number) {
+  const out = T + px(13);
+  const at = { x: s.mid.x - s.n.x * out, y: s.mid.y - s.n.y * out };
+  let deg = (Math.atan2(s.d.y, s.d.x) * 180) / Math.PI;
+  let dir = { x: s.d.x, y: s.d.y };
+  if (deg >= 90 || deg < -90) {
+    deg = deg >= 90 ? deg - 180 : deg + 180;
+    dir = { x: -dir.x, y: -dir.y };
   }
+  const label = wallLabel(s);
+  const fs = px(10.5);
+  const bw = label.length * fs * 0.62 + px(8);
+  const bh = fs + px(6);
+  // The split button rides just after the label, on the same line.
+  const gap = bw / 2 + px(13);
+  // Short walls on small screens have no room for both: the + takes the tag's place,
+  // and the length shows while the wall is being edited.
+  const roomy = s.length >= bw + px(40);
+  const plus = roomy ? { x: at.x + dir.x * gap, y: at.y + dir.y * gap } : at;
+  return { at, deg, label, fs, bw, bh, plus, roomy };
 }
 
-/** Architectural dimension line with slash ticks and a boxed callout. */
-function Dimension({
-  from,
-  to,
-  label,
-  vertical,
-  active,
-  px,
-}: {
-  from: Pt;
-  to: Pt;
-  label: string;
-  vertical?: boolean;
-  active: boolean;
-  px: (n: number) => number;
-}) {
-  const t = px(5);
-  const mid = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
-  const fs = px(11);
-  const boxW = label.length * fs * 0.62 + px(10);
-  const boxH = fs + px(8);
-  const tone = active ? "stroke-accent" : "stroke-ink";
+/** A wall's length, set outside the wall and turned to read along it. */
+function WallTag({ s, active, px }: { s: Segment; active: boolean; px: (n: number) => number }) {
+  const { at, deg, label, fs, bw, bh, roomy } = tagGeometry(s, px);
+  if (!roomy && !active) return null;
   return (
-    <g>
-      <line x1={from.x} y1={from.y} x2={to.x} y2={to.y} className={tone} strokeWidth={0.75} vectorEffect="non-scaling-stroke" />
-      {[from, to].map((p, i) => (
-        <line
-          key={i}
-          x1={p.x - t}
-          y1={p.y + t}
-          x2={p.x + t}
-          y2={p.y - t}
-          className={tone}
-          strokeWidth={1.4}
-          vectorEffect="non-scaling-stroke"
-        />
-      ))}
-      <g transform={`translate(${mid.x} ${mid.y}) rotate(${vertical ? -90 : 0})`}>
-        <rect x={-boxW / 2} y={-boxH / 2} width={boxW} height={boxH} className="fill-canvas" />
-        <text
-          textAnchor="middle"
-          dominantBaseline="central"
-          className={`font-mono tabular-nums ${active ? "fill-accent" : "fill-ink"}`}
-          style={{ fontSize: fs }}
-        >
-          {label}
-        </text>
-      </g>
+    <g transform={`translate(${at.x.toFixed(2)} ${at.y.toFixed(2)}) rotate(${deg.toFixed(2)})`} pointerEvents="none">
+      <rect x={-bw / 2} y={-bh / 2} width={bw} height={bh} className="fill-canvas" />
+      <text
+        textAnchor="middle"
+        dominantBaseline="central"
+        className={`font-mono tabular-nums ${active ? "fill-accent" : "fill-ink"}`}
+        style={{ fontSize: fs }}
+      >
+        {label}
+      </text>
     </g>
   );
 }
@@ -423,10 +418,9 @@ function Dimension({
 
 export function RoomArchitect() {
   const uid = useId().replace(/:/g, "");
-  const [widthFt, setWidthFt] = useState(12);
-  const [lengthFt, setLengthFt] = useState(14.5);
-  const [door, setDoor] = useState<Fixture>({ wall: "south", offset: 18 });
-  const [win, setWin] = useState<Fixture>({ wall: "north", offset: 50 });
+  const [vertices, setVertices] = useState<Vertex[]>(DEFAULT_PRESET.vertices);
+  const [door, setDoor] = useState<Fixture>(DEFAULT_PRESET.door);
+  const [win, setWin] = useState<Fixture>(DEFAULT_PRESET.window);
   const [style, setStyle] = useState<Style | "Any">("Any");
   const [budget, setBudget] = useState<number>(1800);
   const [seed, setSeed] = useState(0);
@@ -438,20 +432,19 @@ export function RoomArchitect() {
   const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
   const room = useRoom();
   const sectionRef = useRef<HTMLElement>(null);
-  const [drag, setDrag] = useState<DragKind | null>(null);
+  const [drag, setDrag] = useState<DragKey | null>(null);
   const [scale, setScale] = useState(2);
   const svgRef = useRef<SVGSVGElement>(null);
   const pointerRef = useRef<number | null>(null);
-
-  const W = Math.round(widthFt * 12);
-  const L = Math.round(lengthFt * 12);
+  const idRef = useRef(0);
+  const newId = () => `w${++idRef.current}`;
 
   // Px per plan inch, so strokes, text and hit targets stay a constant screen size.
   useEffect(() => {
     const svg = svgRef.current;
     if (!svg) return;
     const measure = () => {
-      // The sheet can letterbox under max-height, so read the real scale off the CTM.
+      // The sheet can letterbox under max-height, so read the real scale off the box.
       const r = svg.getBoundingClientRect();
       const s = Math.min(r.width / VB_W, r.height / VB_H);
       if (s > 0) setScale(s);
@@ -463,41 +456,87 @@ export function RoomArchitect() {
   }, []);
   const px = useCallback((n: number) => n / scale, [scale]);
 
+  // Touch: a drag that starts on a handle must never turn into a page scroll halfway through.
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const onStart = (e: TouchEvent) => {
+      const h = (e.target as Element | null)?.closest?.("[data-handle]");
+      if (h && h.getAttribute("data-handle") !== "split") e.preventDefault();
+    };
+    const onMove = (e: TouchEvent) => {
+      if (pointerRef.current !== null) e.preventDefault();
+    };
+    svg.addEventListener("touchstart", onStart, { passive: false });
+    svg.addEventListener("touchmove", onMove, { passive: false });
+    return () => {
+      svg.removeEventListener("touchstart", onStart);
+      svg.removeEventListener("touchmove", onMove);
+    };
+  }, []);
+
+  const segments = useMemo(() => segmentsOf(vertices), [vertices]);
+  const segById = useMemo(() => new Map(segments.map((s) => [s.id, s])), [segments]);
+  const path = useMemo(() => roomPath(segments), [segments]);
+
   const openings = useMemo(() => {
-    const d: Opening = { ...seat(door, DOOR_WIDTH, W, L), kind: "door", swing: "in" };
-    const w: Opening = { ...seat(win, WINDOW_WIDTH, W, L, d), kind: "window" };
+    const fallback = (kind: Opening["kind"], width: number): Opening => ({
+      kind,
+      wall: segments[0]!.id,
+      offsetInches: 0,
+      widthInches: width,
+    });
+    const d: Opening = { ...(seat(door, DOOR_WIDTH, "door", segments) ?? fallback("door", DOOR_WIDTH)), swing: "in" };
+    const w: Opening = seat(win, WINDOW_WIDTH, "window", segments, d) ?? fallback("window", WINDOW_WIDTH);
     return { door: d, window: w };
-  }, [door, win, W, L]);
+  }, [door, win, segments]);
 
   const layout = useMemo(
     () =>
       generateRoom({
-        widthFt,
-        lengthFt,
+        vertices,
         openings: [openings.door, openings.window],
         style,
         budget,
         seed,
         exactIds: pinned ?? undefined,
       }),
-    [widthFt, lengthFt, openings, style, budget, seed, pinned],
+    [vertices, openings, style, budget, seed, pinned],
   );
+
+  const activePreset = ROOM_PRESETS.find((p) => sameShape(p.vertices, vertices))?.key ?? "custom";
+
+  const applyPreset = (key: RoomPreset["key"] | "custom") => {
+    const p = ROOM_PRESETS.find((x) => x.key === key);
+    if (!p) return;
+    setVertices(p.vertices);
+    setDoor(p.door);
+    setWin(p.window);
+  };
 
   /* ── Shared blueprint links ── */
 
-  // Open a ?w=&l=&style=&items= link exactly as it was sent, then tidy the address bar.
+  // Open a shared link exactly as it was sent, then tidy the address bar.
   useEffect(() => {
     const bp = decodeBlueprint(window.location.search);
     if (!bp) return;
-    const w = snapFt(bp.widthFt ?? 12);
-    const l = snapFt(bp.lengthFt ?? 14.5);
+    const verts = bp.vertices ?? DEFAULT_PRESET.vertices;
+    const isRect = verts.length === 4 && verts[0]?.id === "nw";
+    const fixture = (f: { segment: number; offset: number } | undefined, fallback: Fixture): Fixture => {
+      if (f) return { wall: verts[f.segment]?.id ?? "", offset: f.offset };
+      if (!bp.vertices || isRect) {
+        // Old links without a door or window used a south door and a north window.
+        if (fallback.wall === "se" && isRect) return { wall: "se", offset: (verts[1]?.x ?? 144) - 18 - DOOR_WIDTH };
+        return fallback;
+      }
+      return { wall: "", offset: 0 };
+    };
+    const d = fixture(bp.door, DEFAULT_PRESET.door);
+    const wn = fixture(bp.win, DEFAULT_PRESET.window);
     const st = bp.style ?? "Any";
     const budgetOpt = BUDGET_OPTIONS.find((o) => o.value >= (bp.budget ?? 1800)) ?? BUDGET_OPTIONS[BUDGET_OPTIONS.length - 1]!;
     const sd = bp.seed ?? 0;
-    const d = bp.door ?? { wall: "south" as const, offset: 18 };
-    const wn = bp.win ?? { wall: "north" as const, offset: 50 };
-    setWidthFt(w);
-    setLengthFt(l);
+    setVertices(verts);
     setDoor(d);
     setWin(wn);
     setStyle(st);
@@ -505,11 +544,16 @@ export function RoomArchitect() {
     setSeed(sd);
     if (bp.items) {
       // If the engine would pick the same pieces anyway, let it; otherwise place the list exactly.
-      const Wi = Math.round(w * 12);
-      const Li = Math.round(l * 12);
-      const dO: Opening = { ...seat(d, DOOR_WIDTH, Wi, Li), kind: "door", swing: "in" };
-      const wO: Opening = { ...seat(wn, WINDOW_WIDTH, Wi, Li, dO), kind: "window" };
-      const base = generateRoom({ widthFt: w, lengthFt: l, openings: [dO, wO], style: st, budget: budgetOpt.value, seed: sd });
+      const segs = segmentsOf(verts);
+      const dO: Opening = { ...(seat(d, DOOR_WIDTH, "door", segs) ?? { kind: "door", wall: "", offsetInches: 0, widthInches: DOOR_WIDTH }), swing: "in" };
+      const wO = seat(wn, WINDOW_WIDTH, "window", segs, dO);
+      const base = generateRoom({
+        vertices: verts,
+        openings: wO ? [dO, wO] : [dO],
+        style: st,
+        budget: budgetOpt.value,
+        seed: sd,
+      });
       const same = base.placed.map((p) => p.item.id).join(",") === bp.items.join(",");
       setPinned(same ? null : bp.items);
     }
@@ -524,11 +568,11 @@ export function RoomArchitect() {
   const placedIds = layout.placed.map((p) => p.item.id);
 
   const roomLink = () => {
+    const index = (wall: string) => Math.max(0, vertices.findIndex((v) => v.id === wall));
     const params = encodeBlueprint({
-      widthFt,
-      lengthFt,
-      door: { wall: openings.door.wall, offset: openings.door.offsetInches },
-      win: { wall: openings.window.wall, offset: openings.window.offsetInches },
+      vertices,
+      door: { segment: index(openings.door.wall), offset: openings.door.offsetInches },
+      win: { segment: index(openings.window.wall), offset: openings.window.offsetInches },
       style,
       budget,
       items: placedIds,
@@ -597,6 +641,88 @@ export function RoomArchitect() {
     };
   }, [selected]);
 
+  /* ── Shape edits ── */
+
+  /** Applies a new floorplan only if it is still a clean, drawable room. */
+  const commit = (next: Vertex[]) => {
+    const tamed = next.map((v, i) => {
+      if (!v.curveBulge) return v;
+      const w = next[(i + 1) % next.length]!;
+      const cap = Math.floor(Math.hypot(w.x - v.x, w.y - v.y) / 2);
+      return Math.abs(v.curveBulge) > cap ? { ...v, curveBulge: Math.sign(v.curveBulge) * cap } : v;
+    });
+    const straight = segmentsOf(tamed).some((s) => !s.curved);
+    if (!straight || !isValidShape(tamed)) return false;
+    setVertices(tamed);
+    return true;
+  };
+
+  const moveVertex = (id: string, x: number, y: number) => {
+    const sx = snap(x);
+    const sy = snap(y);
+    const cur = vertices.find((v) => v.id === id);
+    if (!cur || (cur.x === sx && cur.y === sy)) return;
+    commit(vertices.map((v) => (v.id === id ? { ...v, x: sx, y: sy } : v)));
+  };
+
+  const bendWall = (id: string, bulge: number) => {
+    const s = segById.get(id);
+    if (!s) return;
+    const cap = Math.floor(s.chord / 2);
+    let b = clamp(Math.round(bulge), -cap, cap);
+    if (Math.abs(b) < 4) b = 0; // a near-straight wall snaps straight
+    if (b === s.bulge) return;
+    commit(
+      vertices.map((v) => {
+        if (v.id !== id) return v;
+        const { curveBulge: _drop, ...rest } = v;
+        return b ? { ...rest, curveBulge: b } : rest;
+      }),
+    );
+  };
+
+  /** Splits a wall at its midpoint. A curved wall becomes two gentler curves. */
+  const splitWall = (id: string) => {
+    const i = vertices.findIndex((v) => v.id === id);
+    const s = segById.get(id);
+    if (i < 0 || !s || vertices.length >= 32) return;
+    const m = s.curved ? bezierPoint(s.a, s.control, s.b, 0.5) : s.mid;
+    const quarter = Math.round(s.bulge / 4);
+    const nv: Vertex = { id: newId(), x: Math.round(m.x), y: Math.round(m.y) };
+    if (quarter) nv.curveBulge = quarter;
+    const head = { ...vertices[i]! };
+    delete head.curveBulge;
+    if (quarter) head.curveBulge = quarter;
+    const next = [...vertices.slice(0, i), head, nv, ...vertices.slice(i + 1)];
+    if (!commit(next)) return;
+    // A door or window past the new corner moves onto the new wall.
+    const half = Math.hypot(nv.x - s.a.x, nv.y - s.a.y);
+    const follow = (f: Fixture, width: number): Fixture =>
+      f.wall === id && f.offset + width / 2 > half ? { wall: nv.id, offset: f.offset - half } : f;
+    setDoor((f) => follow(f, DOOR_WIDTH));
+    setWin((f) => follow(f, WINDOW_WIDTH));
+  };
+
+  const removeVertex = (id: string) => {
+    if (vertices.length <= 3) return;
+    const i = vertices.findIndex((v) => v.id === id);
+    if (i < 0) return;
+    const prevIdx = (i - 1 + vertices.length) % vertices.length;
+    const prev = vertices[prevIdx]!;
+    const prevLen = segById.get(prev.id)?.length ?? 0;
+    const next = vertices
+      .filter((v) => v.id !== id)
+      .map((v) => {
+        if (v.id !== prev.id) return v;
+        const { curveBulge: _drop, ...rest } = v;
+        return rest;
+      });
+    if (!commit(next)) return;
+    const follow = (f: Fixture): Fixture => (f.wall === id ? { wall: prev.id, offset: f.offset + prevLen } : f);
+    setDoor(follow);
+    setWin(follow);
+  };
+
   /* ── Pointer dragging ── */
 
   const toPlan = (e: ReactPointerEvent): Pt | null => {
@@ -607,7 +733,7 @@ export function RoomArchitect() {
     return { x: pt.x, y: pt.y };
   };
 
-  const grab = (kind: DragKind) => (e: ReactPointerEvent<SVGElement>) => {
+  const grab = (key: DragKey) => (e: ReactPointerEvent<SVGElement>) => {
     if (e.button !== 0 && e.pointerType === "mouse") return;
     e.preventDefault();
     try {
@@ -616,26 +742,34 @@ export function RoomArchitect() {
       // Synthetic or already-ended pointers cannot be captured; moves still arrive while over the handle.
     }
     pointerRef.current = e.pointerId;
-    setDrag(kind);
+    setDrag(key);
   };
 
-  const move = (kind: DragKind) => (e: ReactPointerEvent<SVGElement>) => {
-    if (drag !== kind || pointerRef.current !== e.pointerId) return;
+  const move = (key: DragKey) => (e: ReactPointerEvent<SVGElement>) => {
+    if (drag !== key || pointerRef.current !== e.pointerId) return;
     const p = toPlan(e);
     if (!p) return;
-    if (kind === "e" || kind === "se") setWidthFt(snapFt(p.x / 12));
-    if (kind === "s" || kind === "se") setLengthFt(snapFt(p.y / 12));
-    if (kind === "door" || kind === "window") {
-      const { wall, u } = nearestWall(p, W, L);
-      const width = kind === "door" ? DOOR_WIDTH : WINDOW_WIDTH;
-      const desired: Fixture = { wall, offset: Math.round((u - width / 2) / 3) * 3 };
-      if (kind === "door") {
-        const seated = seat(desired, width, W, L, openings.window);
-        setDoor({ wall, offset: seated.offsetInches });
-      } else {
-        const seated = seat(desired, width, W, L, openings.door);
-        setWin({ wall, offset: seated.offsetInches });
-      }
+    if (key.startsWith("v:")) {
+      moveVertex(key.slice(2), p.x, p.y);
+      return;
+    }
+    if (key.startsWith("b:")) {
+      const s = segById.get(key.slice(2));
+      if (!s) return;
+      const m = { x: (s.a.x + s.b.x) / 2, y: (s.a.y + s.b.y) / 2 };
+      // Distance from the chord, measured outward: positive bows the wall out.
+      bendWall(s.id, -((p.x - m.x) * s.n.x + (p.y - m.y) * s.n.y));
+      return;
+    }
+    if (key === "door" || key === "window") {
+      const near = nearestWall(p, segments);
+      if (!near) return;
+      const width = key === "door" ? DOOR_WIDTH : WINDOW_WIDTH;
+      const desired: Fixture = { wall: near.seg.id, offset: Math.round((near.u - width / 2) / 3) * 3 };
+      const other = key === "door" ? openings.window : openings.door;
+      const seated = seat(desired, width, key, segments, other);
+      if (!seated) return;
+      (key === "door" ? setDoor : setWin)({ wall: seated.wall, offset: seated.offsetInches });
     }
   };
 
@@ -646,31 +780,38 @@ export function RoomArchitect() {
     setDrag(null);
   };
 
-  const handlers = (kind: DragKind) => ({
-    onPointerDown: grab(kind),
-    onPointerMove: move(kind),
+  const handlers = (key: DragKey) => ({
+    onPointerDown: grab(key),
+    onPointerMove: move(key),
     onPointerUp: release,
     onPointerCancel: release,
     onLostPointerCapture: (e: ReactPointerEvent<SVGElement>) => {
       if (pointerRef.current !== e.pointerId) return;
       pointerRef.current = null;
-      setDrag((d) => (d === kind ? null : d));
+      setDrag((d) => (d === key ? null : d));
     },
   });
 
   /* ── Keyboard equivalents ── */
 
-  const sizeKeys = (kind: "e" | "s" | "se") => (e: KeyboardEvent) => {
-    const dx = e.key === "ArrowRight" ? STEP_FT : e.key === "ArrowLeft" ? -STEP_FT : 0;
-    const dy = e.key === "ArrowDown" ? STEP_FT : e.key === "ArrowUp" ? -STEP_FT : 0;
+  const vertexKeys = (v: Vertex) => (e: KeyboardEvent) => {
+    if (e.key === "Delete" || e.key === "Backspace") {
+      e.preventDefault();
+      removeVertex(v.id);
+      return;
+    }
+    const dx = e.key === "ArrowRight" ? SNAP : e.key === "ArrowLeft" ? -SNAP : 0;
+    const dy = e.key === "ArrowDown" ? SNAP : e.key === "ArrowUp" ? -SNAP : 0;
     if (!dx && !dy) return;
     e.preventDefault();
-    if (kind === "e") setWidthFt((w) => snapFt(w + (dx || -dy)));
-    if (kind === "s") setLengthFt((l) => snapFt(l + (dy || -dx)));
-    if (kind === "se") {
-      if (dx) setWidthFt((w) => snapFt(w + dx));
-      if (dy) setLengthFt((l) => snapFt(l + dy));
-    }
+    moveVertex(v.id, v.x + dx, v.y + dy);
+  };
+
+  const bendKeys = (s: Segment) => (e: KeyboardEvent) => {
+    const step = e.key === "ArrowUp" || e.key === "ArrowRight" ? 3 : e.key === "ArrowDown" || e.key === "ArrowLeft" ? -3 : 0;
+    if (!step) return;
+    e.preventDefault();
+    bendWall(s.id, s.bulge === 0 ? Math.sign(step) * 6 : s.bulge + step);
   };
 
   const fixtureKeys = (kind: "door" | "window") => (e: KeyboardEvent) => {
@@ -680,87 +821,125 @@ export function RoomArchitect() {
     let next: Fixture | null = null;
     if (e.key === "ArrowRight" || e.key === "ArrowDown") next = { wall: current.wall, offset: current.offsetInches + 6 };
     if (e.key === "ArrowLeft" || e.key === "ArrowUp") next = { wall: current.wall, offset: current.offsetInches - 6 };
-    if (e.key === "Enter" || e.key === " ") next = { wall: NEXT_WALL[current.wall], offset: current.offsetInches };
+    if (e.key === "Enter" || e.key === " ") {
+      const i = segments.findIndex((s) => s.id === current.wall);
+      for (let k = 1; k <= segments.length; k++) {
+        const s = segments[(i + k) % segments.length]!;
+        if (!s.curved) {
+          next = { wall: s.id, offset: current.offsetInches };
+          break;
+        }
+      }
+    }
     if (!next) return;
     e.preventDefault();
-    const seated = seat(next, current.widthInches, W, L, other);
-    set({ wall: next.wall, offset: seated.offsetInches });
+    const seated = seat(next, current.widthInches, kind, segments, other);
+    if (seated) set({ wall: seated.wall, offset: seated.offsetInches });
   };
 
   /* ── Drawing helpers ── */
 
   const minor = scale * 6 >= 9 ? 6 : 12;
   const majorEvery = minor === 6 ? 12 : 48;
+  const b = layout.bounds;
   const gridLines = useMemo(() => {
     const xs: { v: number; major: boolean }[] = [];
     const ys: { v: number; major: boolean }[] = [];
-    for (let v = minor; v < W; v += minor) xs.push({ v, major: v % majorEvery === 0 });
-    for (let v = minor; v < L; v += minor) ys.push({ v, major: v % majorEvery === 0 });
+    for (let v = Math.ceil(b.x / minor) * minor; v < b.x + b.w; v += minor) xs.push({ v, major: v % majorEvery === 0 });
+    for (let v = Math.ceil(b.y / minor) * minor; v < b.y + b.h; v += minor) ys.push({ v, major: v % majorEvery === 0 });
     return { xs, ys };
-  }, [W, L, minor, majorEvery]);
-
-  const walls = useMemo(() => {
-    const rects: { key: string; x: number; y: number; w: number; h: number }[] = [];
-    (["north", "east", "south", "west"] as const).forEach((wall) => {
-      const len = wallLen(wall, W, L);
-      const horizontal = wall === "north" || wall === "south";
-      const start = horizontal ? -T : 0;
-      const end = horizontal ? len + T : len;
-      const gaps = [openings.door, openings.window]
-        .filter((o) => o.wall === wall)
-        .map((o) => [o.offsetInches, o.offsetInches + o.widthInches] as const)
-        .sort((a, b) => a[0] - b[0]);
-      let cursor = start;
-      gaps.forEach(([a, b], i) => {
-        if (a > cursor) rects.push({ key: `${wall}-${i}`, ...wallBox(wall, cursor, -T, a, 0, W, L) });
-        cursor = Math.max(cursor, b);
-      });
-      if (end > cursor) rects.push({ key: `${wall}-end`, ...wallBox(wall, cursor, -T, end, 0, W, L) });
-    });
-    return rects;
-  }, [W, L, openings]);
+  }, [b.x, b.y, b.w, b.h, minor, majorEvery]);
 
   const doorDraw = useMemo(() => {
     const o = openings.door;
+    const s = segById.get(o.wall) ?? segments[0]!;
+    const fp = (u: number, v: number) => framePoint(s, u, v);
     const w = o.widthInches;
-    const hinge = wp(o.wall, o.offsetInches, 0, W, L);
+    const u0 = o.offsetInches;
+    const hinge = fp(u0, 0);
     const arc: Pt[] = [];
     for (let i = 0; i <= 24; i++) {
       const a = (i / 24) * (Math.PI / 2);
-      arc.push(wp(o.wall, o.offsetInches + w * Math.sin(a), w * Math.cos(a), W, L));
+      arc.push(fp(u0 + w * Math.sin(a), w * Math.cos(a)));
     }
-    const leafEnd = wp(o.wall, o.offsetInches, w, W, L);
-    const hit = wallBox(o.wall, o.offsetInches - 4, -T - 10, o.offsetInches + w + 4, w, W, L);
-    return { hinge, arc, leafEnd, hit, mid: wp(o.wall, o.offsetInches + w / 2, w * 0.45, W, L) };
-  }, [openings.door, W, L]);
+    return {
+      hinge,
+      arc,
+      leafEnd: fp(u0, w),
+      gap: [fp(u0, 0.75), fp(u0 + w, 0.75), fp(u0 + w, -T - 0.75), fp(u0, -T - 0.75)],
+      hit: [fp(u0 - 4, -T - 10), fp(u0 + w + 4, -T - 10), fp(u0 + w + 4, w), fp(u0 - 4, w)],
+      mid: fp(u0 + w / 2, w * 0.45),
+    };
+  }, [openings.door, segById, segments]);
 
   const windowDraw = useMemo(() => {
     const o = openings.window;
+    const s = segById.get(o.wall) ?? segments[0]!;
+    const fp = (u: number, v: number) => framePoint(s, u, v);
     const u0 = o.offsetInches;
     const u1 = u0 + o.widthInches;
-    const frame = wallBox(o.wall, u0, -T, u1, 0, W, L);
-    const glassA = [wp(o.wall, u0, -T * 0.66, W, L), wp(o.wall, u1, -T * 0.66, W, L)];
-    const glassB = [wp(o.wall, u0, -T * 0.33, W, L), wp(o.wall, u1, -T * 0.33, W, L)];
     const spread = 18;
-    const beam = [
-      wp(o.wall, u0, 0, W, L),
-      wp(o.wall, u1, 0, W, L),
-      wp(o.wall, u1 + spread, DAYLIGHT_DEPTH, W, L),
-      wp(o.wall, u0 - spread, DAYLIGHT_DEPTH, W, L),
-    ];
-    const g0 = wp(o.wall, (u0 + u1) / 2, 0, W, L);
-    const g1 = wp(o.wall, (u0 + u1) / 2, DAYLIGHT_DEPTH, W, L);
-    const hit = wallBox(o.wall, u0 - 4, -T - 12, u1 + 4, 16, W, L);
-    return { frame, glassA, glassB, beam, g0, g1, hit };
-  }, [openings.window, W, L]);
+    return {
+      frame: [fp(u0, 0), fp(u1, 0), fp(u1, -T), fp(u0, -T)],
+      glassA: [fp(u0, -T * 0.66), fp(u1, -T * 0.66)],
+      glassB: [fp(u0, -T * 0.33), fp(u1, -T * 0.33)],
+      beam: [fp(u0, 0), fp(u1, 0), fp(u1 + spread, DAYLIGHT_DEPTH), fp(u0 - spread, DAYLIGHT_DEPTH)],
+      g0: fp((u0 + u1) / 2, 0),
+      g1: fp((u0 + u1) / 2, DAYLIGHT_DEPTH),
+      hit: [fp(u0 - 4, -T - 12), fp(u1 + 4, -T - 12), fp(u1 + 4, 16), fp(u0 - 4, 16)],
+      callout: fp((u0 + u1) / 2, 30),
+    };
+  }, [openings.window, segById, segments]);
 
-  const dims = `${formatFeetInches(W)} × ${formatFeetInches(L)}`;
-  const hitPx = px(44);
-  const edgeHit = px(28);
+  const dims = `${formatFeetInches(b.w)} × ${formatFeetInches(b.h)}`;
+  const area = Math.round(layout.areaInches / 144);
   const fixtureTag = (o: Opening) => `${formatFeetInches(o.offsetInches)} from corner`;
+  const wallNo = (id: string) => segments.findIndex((s) => s.id === id) + 1;
 
-  const doorLabel = `Door on the ${WALL_NAME[openings.door.wall]} wall, ${formatFeetInches(openings.door.offsetInches)} from its corner. Drag to move, or use arrow keys to slide and Enter to move to the next wall.`;
-  const windowLabel = `Window on the ${WALL_NAME[openings.window.wall]} wall, ${formatFeetInches(openings.window.offsetInches)} from its corner. Drag to move, or use arrow keys to slide and Enter to move to the next wall.`;
+  const doorLabel = `Door on wall ${wallNo(openings.door.wall)}, ${formatFeetInches(openings.door.offsetInches)} from its corner. Drag along any straight wall, or use arrow keys to slide and Enter to move to the next wall.`;
+  const windowLabel = `Window on wall ${wallNo(openings.window.wall)}, ${formatFeetInches(openings.window.offsetInches)} from its corner. Drag along any straight wall, or use arrow keys to slide and Enter to move to the next wall.`;
+
+  /** Which walls light up while something is dragged. */
+  const activeWalls = useMemo(() => {
+    const set = new Set<string>();
+    if (!drag) return set;
+    if (drag.startsWith("b:")) set.add(drag.slice(2));
+    if (drag.startsWith("v:")) {
+      const i = vertices.findIndex((v) => v.id === drag.slice(2));
+      if (i >= 0) {
+        set.add(vertices[i]!.id);
+        set.add(vertices[(i - 1 + vertices.length) % vertices.length]!.id);
+      }
+    }
+    if (drag === "door") set.add(openings.door.wall);
+    if (drag === "window") set.add(openings.window.wall);
+    return set;
+  }, [drag, vertices, openings]);
+
+  const callout = (() => {
+    if (!drag) return null;
+    if (drag === "door") return { text: `Door · ${fixtureTag(openings.door)}`, at: doorDraw.mid };
+    if (drag === "window") return { text: `Window · ${fixtureTag(openings.window)}`, at: windowDraw.callout };
+    if (drag.startsWith("b:")) {
+      const s = segById.get(drag.slice(2));
+      if (!s) return null;
+      const text = s.curved && s.radius
+        ? `R ${formatFeetInches(s.radius)} · arc ${formatFeetInches(s.length)}`
+        : `Straight · ${formatFeetInches(s.length)}`;
+      return { text, at: { x: s.mid.x + s.n.x * px(46), y: s.mid.y + s.n.y * px(46) } };
+    }
+    const i = vertices.findIndex((v) => v.id === drag.slice(2));
+    const v = vertices[i];
+    const prev = segments[(i - 1 + segments.length) % segments.length];
+    const cur = segments[i];
+    if (!v || !prev || !cur) return null;
+    const inward = { x: prev.n.x + cur.n.x, y: prev.n.y + cur.n.y };
+    const k = Math.hypot(inward.x, inward.y) || 1;
+    return {
+      text: `${wallLabel(prev)} · ${wallLabel(cur)}`,
+      at: { x: v.x + (inward.x / k) * px(52), y: v.y + (inward.y / k) * px(52) },
+    };
+  })();
 
   const skippedNotes = layout.skipped
     .filter((s, i, all) => all.findIndex((x) => x.category === s.category) === i)
@@ -771,13 +950,16 @@ export function RoomArchitect() {
         case "budget":
           return `No ${cat} fits what is left of the budget.`;
         case "space":
-          return `No wall has room for a ${cat} at this size.`;
+          return `No wall has room for a ${cat} in this shape.`;
         case "style":
           return `${style} has no ${cat} in the catalog yet.`;
         case "no_surface":
           return `Nothing to stand a ${cat} on.`;
       }
     });
+
+  const hitR = px(22);
+  const canSplit = vertices.length < 32;
 
   return (
     <section
@@ -801,21 +983,31 @@ export function RoomArchitect() {
             Draw your room, <em className="italic">we&rsquo;ll furnish it</em>
           </motion.h2>
           <p className="mt-6 max-w-[40ch] font-serif text-[22px] leading-[1.4] tracking-[-0.005em]">
-            Pull the walls until they match yours. Slide the door and the window to where they really are. The plan
-            refurnishes itself as you go, and nothing lands in a door swing.
+            Shape the walls until they match yours, L-wings, bay walls and curves included. Slide the door and the
+            window to where they really are. The plan refurnishes itself as you go, and nothing lands in a door swing.
           </p>
 
           <div className="mt-8 flex items-baseline gap-3 border-y border-line py-4">
             <span className="text-[12.5px] text-muted">Floor</span>
             <span aria-live="polite" className="font-mono text-[22px] tracking-[-0.02em] tabular-nums">
-              {dims}
+              {area} sq ft
             </span>
-            <span className="ml-auto font-mono text-[12px] text-muted tabular-nums">
-              {Math.round((W * L) / 144)} sq ft
+            <span className="ml-auto text-right font-mono text-[12px] text-muted tabular-nums">
+              {segments.length} walls · {dims}
             </span>
           </div>
 
           <div className="mt-7 flex flex-col gap-6">
+            <Chips
+              group="shape"
+              label="Room shape"
+              options={[
+                ...ROOM_PRESETS.map((p) => ({ value: p.key as RoomPreset["key"] | "custom", label: p.label })),
+                ...(activePreset === "custom" ? [{ value: "custom" as const, label: "Custom" }] : []),
+              ]}
+              value={activePreset}
+              onChange={applyPreset}
+            />
             <Chips
               group="style"
               label="Style"
@@ -862,8 +1054,9 @@ export function RoomArchitect() {
             )}
           </div>
           <p className="mt-4 max-w-[44ch] text-[13px] leading-[1.65] text-muted">
-            Drag the square handles on the right and bottom walls, or the corner, in 6-inch steps from 6 to 24 ft.
-            Drag the door or window onto any wall. Keyboard: Tab to a handle, then use the arrow keys.
+            Drag any corner in 6-inch steps. Tap the + beside a wall's length to split it for an alcove or a wing, and pull the
+            round handle on a wall to bend it into a curve. Slide the door or window along any straight wall.
+            Keyboard: Tab to a handle and use the arrow keys; Delete removes a corner.
           </p>
         </div>
 
@@ -885,10 +1078,11 @@ export function RoomArchitect() {
             <svg
               ref={svgRef}
               data-architect-plan
+              data-walls={segments.length}
               viewBox={`${VB_X} ${VB_Y} ${VB_W} ${VB_H}`}
-              className={`mx-auto block aspect-square max-h-[calc(100svh-150px)] w-full select-none ${drag ? (drag === "e" ? "cursor-ew-resize" : drag === "s" ? "cursor-ns-resize" : drag === "se" ? "cursor-nwse-resize" : "cursor-grabbing") : ""}`}
+              className={`mx-auto block aspect-square max-h-[calc(100svh-150px)] w-full select-none ${drag ? "cursor-grabbing" : ""}`}
               role="group"
-              aria-label={`Floor plan, ${dims}, with ${layout.placed.length} pieces of furniture`}
+              aria-label={`Floor plan, ${segments.length} walls, ${area} square feet, with ${layout.placed.length} pieces of furniture`}
             >
               <defs>
                 <pattern id={`dots-${uid}`} width={12} height={12} patternUnits="userSpaceOnUse">
@@ -898,7 +1092,7 @@ export function RoomArchitect() {
                   <line x1={0} y1={0} x2={0} y2={6} className="stroke-muted" strokeWidth={0.6} vectorEffect="non-scaling-stroke" opacity={0.5} />
                 </pattern>
                 <clipPath id={`room-${uid}`}>
-                  <rect x={0} y={0} width={W} height={L} />
+                  <path d={path} />
                 </clipPath>
                 <linearGradient
                   id={`daylight-${uid}`}
@@ -935,16 +1129,17 @@ export function RoomArchitect() {
                 24′ limit
               </text>
 
-              {/* Floor */}
-              <rect x={0} y={0} width={W} height={L} className="fill-canvas" />
+              {/* Walls (poché): a stroke twice the wall thickness, its inner half covered by the floor. */}
+              <path d={path} fill="none" className="stroke-ink" strokeWidth={T * 2} strokeLinejoin="miter" strokeMiterlimit={6} />
+              <path d={path} className="fill-canvas" />
               <g clipPath={`url(#room-${uid})`}>
                 {gridLines.xs.map((g) => (
                   <line
                     key={`x${g.v}`}
                     x1={g.v}
-                    y1={0}
+                    y1={b.y}
                     x2={g.v}
-                    y2={L}
+                    y2={b.y + b.h}
                     className="stroke-line"
                     strokeWidth={g.major ? 1 : 0.5}
                     opacity={g.major ? 1 : 0.7}
@@ -954,9 +1149,9 @@ export function RoomArchitect() {
                 {gridLines.ys.map((g) => (
                   <line
                     key={`y${g.v}`}
-                    x1={0}
+                    x1={b.x}
                     y1={g.v}
-                    x2={W}
+                    x2={b.x + b.w}
                     y2={g.v}
                     className="stroke-line"
                     strokeWidth={g.major ? 1 : 0.5}
@@ -972,18 +1167,14 @@ export function RoomArchitect() {
                   fill={`url(#daylight-${uid})`}
                 />
                 {/* Door swing clearance */}
-                <polygon
-                  points={poly([doorDraw.hinge, ...doorDraw.arc])}
-                  className="fill-ink"
-                  opacity={0.05}
-                />
+                <polygon points={poly([doorDraw.hinge, ...doorDraw.arc])} className="fill-ink" opacity={0.05} />
               </g>
 
               {/* Furniture */}
               <AnimatePresence>
                 {[...layout.placed]
                   .map((p, i) => ({ p, n: i + 1 }))
-                  .sort((a, b) => order(a.p) - order(b.p))
+                  .sort((a, c) => order(a.p) - order(c.p))
                   .map(({ p, n }) => (
                     <Furniture
                       key={p.item.id}
@@ -999,18 +1190,28 @@ export function RoomArchitect() {
                   ))}
               </AnimatePresence>
 
-              {/* Walls (poché) */}
-              {walls.map((r) => (
-                <rect key={r.key} x={r.x} y={r.y} width={r.w} height={r.h} className="fill-ink" />
-              ))}
+              {/* Bend guide: the straight chord behind a curving wall. */}
+              {segments
+                .filter((s) => s.curved && activeWalls.has(s.id))
+                .map((s) => (
+                  <line
+                    key={`chord-${s.id}`}
+                    x1={s.a.x}
+                    y1={s.a.y}
+                    x2={s.b.x}
+                    y2={s.b.y}
+                    className="stroke-accent"
+                    strokeWidth={0.75}
+                    strokeDasharray="4 4"
+                    vectorEffect="non-scaling-stroke"
+                    pointerEvents="none"
+                  />
+                ))}
 
               {/* Window */}
               <g>
-                <rect
-                  x={windowDraw.frame.x}
-                  y={windowDraw.frame.y}
-                  width={windowDraw.frame.w}
-                  height={windowDraw.frame.h}
+                <polygon
+                  points={poly(windowDraw.frame)}
                   className={`fill-canvas ${drag === "window" ? "stroke-accent" : "stroke-ink"}`}
                   strokeWidth={1}
                   vectorEffect="non-scaling-stroke"
@@ -1031,6 +1232,7 @@ export function RoomArchitect() {
 
               {/* Door */}
               <g>
+                <polygon points={poly(doorDraw.gap)} className="fill-canvas" />
                 <polyline
                   points={poly(doorDraw.arc)}
                   fill="none"
@@ -1050,129 +1252,30 @@ export function RoomArchitect() {
                 />
               </g>
 
-              {/* Dimension lines */}
-              <Dimension
-                from={{ x: 0, y: -T - 22 }}
-                to={{ x: W, y: -T - 22 }}
-                label={formatFeetInches(W)}
-                active={drag === "e" || drag === "se"}
-                px={px}
-              />
-              <Dimension
-                from={{ x: -T - 22, y: 0 }}
-                to={{ x: -T - 22, y: L }}
-                label={formatFeetInches(L)}
-                vertical
-                active={drag === "s" || drag === "se"}
-                px={px}
-              />
-              {/* Extension lines */}
-              {[
-                [0, -T - 2, 0, -T - 28],
-                [W, -T - 2, W, -T - 28],
-                [-T - 2, 0, -T - 28, 0],
-                [-T - 2, L, -T - 28, L],
-              ].map(([x1, y1, x2, y2], i) => (
-                <line
-                  key={i}
-                  x1={x1}
-                  y1={y1}
-                  x2={x2}
-                  y2={y2}
-                  className="stroke-muted"
-                  strokeWidth={0.5}
-                  vectorEffect="non-scaling-stroke"
-                />
+              {/* Wall lengths */}
+              {segments.map((s) => (
+                <WallTag key={`tag-${s.id}`} s={s} active={activeWalls.has(s.id)} px={px} />
               ))}
 
-              {/* Wall handles */}
-              <g>
-                <rect
-                  data-handle="e"
-                  role="slider"
-                  tabIndex={0}
-                  aria-label="Room width, right wall"
-                  aria-valuemin={MIN_FT}
-                  aria-valuemax={MAX_FT}
-                  aria-valuenow={widthFt}
-                  aria-valuetext={formatFeetInches(W)}
-                  x={W - edgeHit / 2}
-                  y={hitPx / 2}
-                  width={edgeHit}
-                  height={Math.max(0, L - hitPx)}
-                  fill="transparent"
-                  className="cursor-ew-resize"
-                  style={{ touchAction: "none" }}
-                  onKeyDown={sizeKeys("e")}
-                  {...handlers("e")}
-                />
-                <rect
-                  pointerEvents="none"
-                  x={W + T / 2 - px(5)}
-                  y={L / 2 - px(14)}
-                  width={px(10)}
-                  height={px(28)}
-                  className={drag === "e" ? "fill-accent" : "fill-canvas stroke-ink"}
-                  strokeWidth={1.25}
-                  vectorEffect="non-scaling-stroke"
-                />
-              </g>
-              <g>
-                <rect
-                  data-handle="s"
-                  role="slider"
-                  tabIndex={0}
-                  aria-label="Room length, bottom wall"
-                  aria-valuemin={MIN_FT}
-                  aria-valuemax={MAX_FT}
-                  aria-valuenow={lengthFt}
-                  aria-valuetext={formatFeetInches(L)}
-                  x={hitPx / 2}
-                  y={L - edgeHit / 2}
-                  width={Math.max(0, W - hitPx)}
-                  height={edgeHit}
-                  fill="transparent"
-                  className="cursor-ns-resize"
-                  style={{ touchAction: "none" }}
-                  onKeyDown={sizeKeys("s")}
-                  {...handlers("s")}
-                />
-                <rect
-                  pointerEvents="none"
-                  x={W / 2 - px(14)}
-                  y={L + T / 2 - px(5)}
-                  width={px(28)}
-                  height={px(10)}
-                  className={drag === "s" ? "fill-accent" : "fill-canvas stroke-ink"}
-                  strokeWidth={1.25}
-                  vectorEffect="non-scaling-stroke"
-                />
-              </g>
-              {/* Fixture hit areas, above the wall strips, below the corner */}
-              <rect
+              {/* Fixture hit areas */}
+              <polygon
                 data-handle="door"
                 role="button"
                 tabIndex={0}
                 aria-label={doorLabel}
-                x={doorDraw.hit.x}
-                y={doorDraw.hit.y}
-                width={doorDraw.hit.w}
-                height={doorDraw.hit.h}
+                points={poly(doorDraw.hit)}
                 fill="transparent"
                 className={drag === "door" ? "cursor-grabbing" : "cursor-grab"}
                 style={{ touchAction: "none" }}
                 onKeyDown={fixtureKeys("door")}
                 {...handlers("door")}
               />
-              <rect
+              <polygon
                 data-handle="window"
                 role="button"
                 tabIndex={0}
                 aria-label={windowLabel}
-                x={windowDraw.hit.x}
-                y={windowDraw.hit.y}
-                width={windowDraw.hit.w}
-                height={windowDraw.hit.h}
+                points={poly(windowDraw.hit)}
                 fill="transparent"
                 className={drag === "window" ? "cursor-grabbing" : "cursor-grab"}
                 style={{ touchAction: "none" }}
@@ -1180,37 +1283,129 @@ export function RoomArchitect() {
                 {...handlers("window")}
               />
 
-              <g>
-                <rect
-                  data-handle="se"
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`Room corner, ${dims}. Arrow keys resize width and length.`}
-                  x={W - hitPx / 2}
-                  y={L - hitPx / 2}
-                  width={hitPx}
-                  height={hitPx}
-                  fill="transparent"
-                  className="cursor-nwse-resize"
-                  style={{ touchAction: "none" }}
-                  onKeyDown={sizeKeys("se")}
-                  {...handlers("se")}
-                />
-                <rect
-                  pointerEvents="none"
-                  x={W + T / 2 - px(7)}
-                  y={L + T / 2 - px(7)}
-                  width={px(14)}
-                  height={px(14)}
-                  className={drag === "se" ? "fill-accent" : "fill-ink stroke-canvas"}
-                  strokeWidth={1.5}
-                  vectorEffect="non-scaling-stroke"
-                />
-              </g>
+              {/* Split handles: a + beside each wall's length tag. */}
+              {canSplit &&
+                segments
+                  .filter((s) => s.chord >= 24)
+                  .map((s) => {
+                    const at = tagGeometry(s, px).plus;
+                    return (
+                      <g
+                        key={`split-${s.id}`}
+                        data-handle="split"
+                        data-wall={s.id}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Split wall ${segments.indexOf(s) + 1} at its midpoint to add a corner`}
+                        className="group cursor-copy outline-none"
+                        onClick={() => splitWall(s.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            splitWall(s.id);
+                          }
+                        }}
+                        style={{ opacity: drag ? 0.25 : 1 }}
+                      >
+                        <circle cx={at.x} cy={at.y} r={px(16)} fill="transparent" />
+                        <circle
+                          cx={at.x}
+                          cy={at.y}
+                          r={px(7.5)}
+                          className="fill-canvas stroke-line transition-colors duration-200 group-hover:stroke-accent group-focus-visible:stroke-accent"
+                          strokeWidth={1}
+                          vectorEffect="non-scaling-stroke"
+                        />
+                        <path
+                          d={`M ${at.x - px(3.5)} ${at.y} H ${at.x + px(3.5)} M ${at.x} ${at.y - px(3.5)} V ${at.y + px(3.5)}`}
+                          className="stroke-muted transition-colors duration-200 group-hover:stroke-accent group-focus-visible:stroke-accent"
+                          strokeWidth={1.25}
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      </g>
+                    );
+                  })}
+
+              {/* Bend handles: a round node on the middle of every wall. */}
+              {segments.map((s, i) => {
+                const key = `b:${s.id}`;
+                const on = drag === key;
+                const at = { x: s.mid.x - s.n.x * (T / 2), y: s.mid.y - s.n.y * (T / 2) };
+                return (
+                  <g key={key}>
+                    <circle
+                      data-handle="bend"
+                      data-wall={s.id}
+                      role="slider"
+                      tabIndex={0}
+                      aria-label={`Curve of wall ${i + 1}. Drag out or in to bend it; arrow keys bend in 3-inch steps.`}
+                      aria-valuemin={-Math.floor(s.chord / 2)}
+                      aria-valuemax={Math.floor(s.chord / 2)}
+                      aria-valuenow={s.bulge}
+                      aria-valuetext={
+                        s.curved && s.radius ? `Radius ${formatFeetInches(s.radius)}, arc ${formatFeetInches(s.length)}` : "Straight"
+                      }
+                      cx={at.x}
+                      cy={at.y}
+                      r={px(14)}
+                      fill="transparent"
+                      className={on ? "cursor-grabbing" : "cursor-grab"}
+                      style={{ touchAction: "none" }}
+                      onKeyDown={bendKeys(s)}
+                      {...handlers(key)}
+                    />
+                    <circle
+                      pointerEvents="none"
+                      cx={at.x}
+                      cy={at.y}
+                      r={px(on ? 6 : 4.5)}
+                      className={on ? "fill-accent" : s.curved ? "fill-ink stroke-canvas" : "fill-canvas stroke-ink"}
+                      strokeWidth={1.25}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  </g>
+                );
+              })}
+
+              {/* Corner nodes */}
+              {vertices.map((v, i) => {
+                const key = `v:${v.id}`;
+                const on = drag === key;
+                const s = px(on ? 13 : 11);
+                return (
+                  <g key={key}>
+                    <circle
+                      data-handle="vertex"
+                      data-vertex={v.id}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Corner ${i + 1}, ${formatFeetInches(v.x)} across and ${formatFeetInches(v.y)} down. Drag or use arrow keys to move it in 6-inch steps${vertices.length > 3 ? "; Delete removes it" : ""}.`}
+                      cx={v.x}
+                      cy={v.y}
+                      r={hitR}
+                      fill="transparent"
+                      className={on ? "cursor-grabbing" : "cursor-move"}
+                      style={{ touchAction: "none" }}
+                      onKeyDown={vertexKeys(v)}
+                      onDoubleClick={() => removeVertex(v.id)}
+                      {...handlers(key)}
+                    />
+                    <motion.rect
+                      pointerEvents="none"
+                      initial={false}
+                      animate={{ x: v.x - s / 2, y: v.y - s / 2, width: s, height: s }}
+                      transition={{ type: "spring", stiffness: 520, damping: 34 }}
+                      className={on ? "fill-accent stroke-canvas" : "fill-canvas stroke-ink"}
+                      strokeWidth={1.5}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  </g>
+                );
+              })}
 
               {/* Live drag callout */}
               <AnimatePresence>
-                {drag && (
+                {callout && (
                   <motion.g
                     key="callout"
                     initial={{ opacity: 0 }}
@@ -1219,23 +1414,11 @@ export function RoomArchitect() {
                     pointerEvents="none"
                   >
                     {(() => {
-                      const text =
-                        drag === "door"
-                          ? `Door · ${fixtureTag(openings.door)}`
-                          : drag === "window"
-                            ? `Window · ${fixtureTag(openings.window)}`
-                            : dims;
-                      const anchor =
-                        drag === "door"
-                          ? doorDraw.mid
-                          : drag === "window"
-                            ? wp(openings.window.wall, openings.window.offsetInches + openings.window.widthInches / 2, 30, W, L)
-                            : { x: Math.min(W, MAX_IN - px(90)), y: Math.min(L, MAX_IN) + px(30) };
                       const fs = px(11.5);
-                      const bw = text.length * fs * 0.62 + px(16);
+                      const bw = callout.text.length * fs * 0.62 + px(16);
                       const bh = fs + px(12);
-                      const x = clamp(anchor.x - bw / 2, VB_X + px(4), VB_X + VB_W - bw - px(4));
-                      const y = clamp(anchor.y - bh / 2, VB_Y + px(4), VB_Y + VB_H - bh - px(4));
+                      const x = clamp(callout.at.x - bw / 2, VB_X + px(4), VB_X + VB_W - bw - px(4));
+                      const y = clamp(callout.at.y - bh / 2, VB_Y + px(4), VB_Y + VB_H - bh - px(4));
                       return (
                         <g>
                           <rect x={x} y={y} width={bw} height={bh} rx={bh / 2} className="fill-ink" />
@@ -1247,7 +1430,7 @@ export function RoomArchitect() {
                             className="fill-canvas font-mono tabular-nums"
                             style={{ fontSize: fs }}
                           >
-                            {text}
+                            {callout.text}
                           </text>
                         </g>
                       );
