@@ -8,6 +8,7 @@ import { money, receiptMoney } from "@/lib/format";
 import { resolveRoomItem, ZONE_LABEL, ZONES, type RoomItem } from "@/lib/roomItems";
 import { BudgetOptimizer } from "./BudgetOptimizer";
 import { Photo } from "./Photo";
+import { RetailLink } from "./RetailLink";
 import { RoomCheckoutChecklist, type CheckoutItem } from "./RoomCheckoutChecklist";
 import { useRoom } from "./RoomProvider";
 import { ShareBlueprintModal, type BlueprintItem } from "./ShareBlueprintModal";
@@ -58,13 +59,10 @@ export function ReceiptDrawer() {
       const lookbook = PRODUCT_INDEX[id];
       const matchId = LOOKBOOK_CATALOG_MATCHES[id];
       const photoMatch = catalog ?? (matchId ? catalogItem(matchId) : undefined);
-      const query = new URLSearchParams({ k: `${brand} ${name}` });
-      checkoutItems.push({
-        ...product,
-        href: photoMatch?.affiliateUrl ?? `https://www.amazon.com/s?${query}`,
-      });
+      checkoutItems.push({ ...product, href: item.href, retail: item.retail });
       blueprintItems.push({
         ...product,
+        provenance: item.retail.provenance,
         imageUrl: photoMatch?.imageUrl ?? (lookbook ? photoUrl(lookbook.setup.photo, 1200) : item.image),
         pin: photoMatch ? undefined : lookbook?.product.pin,
       });
@@ -242,6 +240,7 @@ export function ReceiptDrawer() {
                             <div className="min-w-0 flex-1">
                               <p className="truncate font-semibold">{product.brand}</p>
                               <p className="truncate opacity-75">{product.name}</p>
+                              <p className="truncate text-[10.5px] opacity-70">{product.retail.provenance}</p>
                               <p className="truncate text-[10.5px] opacity-50">from {product.source}</p>
                             </div>
                             <div className="flex flex-col items-end">
@@ -327,7 +326,7 @@ export function ReceiptDrawer() {
                         </motion.span>
                       </AnimatePresence>
                     </button>
-                    <ShareBlueprintModal items={blueprintItems} suggestedStyle={roomStyle} total={total} />
+                    <ShareBlueprintModal items={blueprintItems} suggestedStyle={roomStyle} />
                   </div>
 
                   {swappable.length > 0 && (
@@ -480,19 +479,16 @@ function Moodboard({
                       </p>
                       {feature && <p className="mt-1.5 text-[12px] leading-[1.5] opacity-70">{item.note}</p>}
                       <p className="mt-1 truncate text-[10.5px] opacity-50">
-                        {item.catalog ? "Placed by the Room Architect" : `Seen in ${item.source}`}
+                        {item.retail.provenance}
                       </p>
                       <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
                         <span className="font-mono text-[13px] tabular-nums">{money(item.price)}</span>
-                        <a
+                        <RetailLink
                           href={item.href}
-                          target="_blank"
-                          rel="noopener noreferrer sponsored"
-                          aria-label={`Shop ${item.brand} ${item.name}, opens in a new tab`}
+                          retail={item.retail}
+                          productName={`${item.brand} ${item.name}`}
                           className="text-[12px] font-semibold underline decoration-receipt-ink/30 underline-offset-[3px] hover:decoration-receipt-ink"
-                        >
-                          Search Amazon ↗
-                        </a>
+                        />
                         <button
                           type="button"
                           onClick={() => onRemove(item.id)}

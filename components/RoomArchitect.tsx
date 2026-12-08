@@ -42,6 +42,7 @@ import {
   type Vertex,
 } from "@/lib/roomEngine";
 import { BudgetOptimizer } from "./BudgetOptimizer";
+import { RetailLink } from "./RetailLink";
 import { MountChip } from "./MountChip";
 import { Photo } from "./Photo";
 import { useRoom } from "./RoomProvider";
@@ -1795,16 +1796,12 @@ export function RoomArchitect() {
                       {isSaved ? "✓" : "+"}
                     </motion.span>
                   </button>
-                  <a
+                  <RetailLink
                     href={p.item.affiliateUrl}
-                    target="_blank"
-                    rel="noopener noreferrer sponsored"
-                    aria-label={`Shop ${p.item.brand} ${p.item.name}, opens in a new tab`}
-                    className="grid h-11 shrink-0 place-items-center rounded-full border border-line px-3 text-[12.5px] font-medium transition-colors duration-200 hover:border-ink max-sm:w-11 max-sm:px-0"
-                  >
-                    <span className="max-sm:hidden">Shop ↗</span>
-                    <span aria-hidden className="sm:hidden">↗</span>
-                  </a>
+                    retail={p.item.retail}
+                    productName={`${p.item.brand} ${p.item.name}`}
+                    className="grid h-11 shrink-0 place-items-center rounded-full border border-line px-3 text-[12.5px] font-medium transition-colors duration-200 hover:border-ink max-sm:px-2 max-sm:text-[11px]"
+                  />
                 </motion.li>
               );
             })}
@@ -1969,14 +1966,12 @@ function Inspector({
             </motion.span>
           </AnimatePresence>
         </motion.button>
-        <a
+        <RetailLink
           href={item.affiliateUrl}
-          target="_blank"
-          rel="noopener noreferrer sponsored"
+          retail={item.retail}
+          productName={`${item.brand} ${item.name}`}
           className="flex h-11 items-center justify-center rounded-full border border-line text-[14px] font-medium transition-colors duration-200 hover:border-ink hover:bg-ink hover:text-canvas"
-        >
-          Shop at {item.brand} ↗
-        </a>
+        />
       </div>
     </motion.div>
   );

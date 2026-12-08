@@ -2,6 +2,7 @@
 
 import { motion } from "framer-motion";
 import type { MouseEvent } from "react";
+import { pilotRoomHref } from "@/data/catalog";
 import { FEATURED_ID, SETUPS, setupTotal } from "@/data/setups";
 import { money } from "@/lib/format";
 import { HotspotCanvas, useHotspots } from "./HotspotCanvas";
@@ -98,6 +99,12 @@ export function Hero() {
                 <span aria-hidden className="text-[16px] leading-none">
                   →
                 </span>
+              </a>
+              <a
+                href={pilotRoomHref()}
+                className="inline-flex min-h-12 items-center rounded-full border border-ink px-6 text-[14px] font-semibold hover:bg-ink hover:text-canvas"
+              >
+                Open the verified bedroom and desk pilot
               </a>
               <a
                 href="#rooms"
