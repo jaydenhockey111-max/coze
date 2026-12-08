@@ -134,7 +134,10 @@ function drawCard(
 
   rule(footer - 15);
   ctx.font = `43px ${displayFont}`;
-  ctx.fillText("coze.studio", GUTTER, footer);
+  ctx.fillText("talo.room", GUTTER, footer);
+  ctx.textAlign = "right";
+  ctx.fillText("TALO", GUTTER + CONTENT_WIDTH, footer);
+  ctx.textAlign = "left";
 }
 
 function pngBlob(canvas: HTMLCanvasElement) {
@@ -228,7 +231,7 @@ export function ShareBlueprintModal({ items, suggestedStyle, total }: Props) {
           setResult(null);
           setFailed(false);
         }}
-        className="m-auto max-h-[calc(100dvh-1rem)] w-[calc(100%-1.5rem)] max-w-[480px] overflow-y-auto overscroll-contain border border-line bg-surface p-4 text-ink shadow-lift backdrop:bg-ink/45 sm:p-6"
+        className="m-auto max-h-[calc(100dvh-1rem)] w-[calc(100%-1.5rem)] max-w-[480px] overflow-y-auto overscroll-contain border border-line bg-surface p-4 pb-[max(16px,env(safe-area-inset-bottom))] text-ink shadow-lift backdrop:bg-ink/45 max-sm:mt-auto max-sm:mb-0 max-sm:w-full max-sm:max-w-none max-sm:rounded-t-[18px] max-sm:border-b-0 sm:p-6"
       >
         <div className="flex items-center justify-between gap-3">
           <h3 id={titleId} className="font-serif text-[34px] leading-none">Export share card</h3>
@@ -309,7 +312,7 @@ export function ShareBlueprintModal({ items, suggestedStyle, total }: Props) {
             )}
             <a
               href={result.url}
-              download={`coze-room-${format}.png`}
+              download={`talo-room-${format}.png`}
               className="mt-4 grid min-h-11 w-full place-items-center rounded-full bg-ink px-3 text-[13px] font-semibold text-canvas hover:brightness-110"
             >
               Download PNG

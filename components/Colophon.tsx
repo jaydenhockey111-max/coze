@@ -25,13 +25,13 @@ export function Colophon() {
           <div>
             <dt className="font-serif text-[22px] leading-tight">Disclosure</dt>
             <dd className="mt-2 text-muted">
-              COZE may earn a commission from qualifying purchases through affiliate links. Prices are typical retail estimates.
+              TALO may earn a commission from qualifying purchases through affiliate links. Prices are typical retail estimates.
               Photography via Unsplash.
             </dd>
           </div>
         </dl>
         <div className="flex flex-wrap items-baseline justify-between gap-4 border-t border-line pt-6 font-mono text-[12px] text-muted lg:col-span-12">
-          <span>coze.studio</span>
+          <span>talo.room</span>
           <span>Issue 01 / Spaces Worth Living In</span>
         </div>
       </div>

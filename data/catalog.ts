@@ -1,5 +1,5 @@
 /**
- * COZE master catalog: real furniture, lighting and gear the Room Architect
+ * TALO master catalog: real furniture, lighting and gear the Room Architect
  * can place. Prices are approximate US list prices in whole dollars.
  * Footprints are the item's plan-view bounding box in inches, with
  * `widthInches` running along the wall it backs onto and `depthInches`

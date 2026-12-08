@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /* ──────────────────────────────────────────────────────────────
-   COZE design tokens. Raw values live on :root and flip under
+   TALO design tokens. Raw values live on :root and flip under
    [data-light="night"]. Tailwind utilities read them through
    @theme inline, so `bg-canvas`, `text-ink` etc. follow the switch.
    Never use pure #FFFFFF or #000000 anywhere.
@@ -90,6 +90,20 @@ body {
   transition-property: background-color, border-color, color, fill, stroke;
   transition-duration: 700ms;
   transition-timing-function: var(--ease-editorial);
+}
+
+/* Numbers never jitter: prices, dimensions and totals share one width per digit. */
+body,
+.font-mono {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Crisp press: controls sink one pixel when pressed. */
+button:not(:disabled):active,
+a[href]:active,
+[role="radio"]:active,
+[role="switch"]:active {
+  translate: 0 1px;
 }
 
 ::selection {

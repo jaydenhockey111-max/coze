@@ -33,9 +33,20 @@ export function Hero() {
       <div className="grid grid-cols-[minmax(0,1fr)] gap-10 lg:grid-cols-12 lg:gap-8">
         {/* Masthead */}
         <div className="flex flex-col lg:col-span-7 lg:pt-6">
-          <h1 className="sr-only">COZE — Issue 01: Spaces Worth Living In</h1>
-          <div aria-hidden className="flex overflow-hidden font-serif leading-[0.78] tracking-[-0.055em] text-[clamp(7.5rem,24vw,21rem)]">
-            {"COZE".split("").map((ch, i) => (
+          <h1 className="sr-only">TALO — Issue 01: Spaces Worth Living In</h1>
+          <motion.div
+            aria-hidden
+            className="mb-5 flex items-baseline justify-between gap-4 border-y border-ink py-2 font-mono text-[11.5px]"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ delay: 0.5 }}
+          >
+            <span>No. 01</span>
+            <span className="text-muted">Spaces worth living in</span>
+            <span>talo.room</span>
+          </motion.div>
+          <div aria-hidden className="flex items-end overflow-hidden font-serif leading-[0.78] tracking-[-0.055em] text-[clamp(7.5rem,24vw,21rem)]">
+            {"TALO".split("").map((ch, i) => (
               <motion.span
                 key={i}
                 className="inline-block"
@@ -46,6 +57,12 @@ export function Hero() {
                 {ch}
               </motion.span>
             ))}
+            <motion.span
+              className="mb-[0.06em] ml-[0.04em] inline-block size-[0.1em] shrink-0 bg-accent"
+              initial={{ scale: 0 }}
+              animate={{ scale: 1 }}
+              transition={{ type: "spring", stiffness: 420, damping: 24, delay: 0.5 }}
+            />
           </div>
 
           <motion.div

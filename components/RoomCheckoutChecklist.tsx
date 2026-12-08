@@ -3,6 +3,7 @@
 import { motion } from "framer-motion";
 import { useId, useState } from "react";
 import { money } from "@/lib/format";
+import { LinkBadge } from "./LinkBadge";
 
 export interface CheckoutItem {
   id: string;
@@ -36,7 +37,7 @@ export function RoomCheckoutChecklist({ items, checked, total, onToggle }: Props
     ]),
     "",
     `Estimated total — ${money(total)}`,
-    "coze.studio",
+    "talo.room",
   ].join("\n");
 
   const copyShoppingList = async () => {
@@ -93,8 +94,9 @@ export function RoomCheckoutChecklist({ items, checked, total, onToggle }: Props
                   <span className={`block text-[13px] leading-snug [overflow-wrap:anywhere] ${done ? "text-muted line-through" : ""}`}>
                     {brand} {name}
                   </span>
-                  <span className="mt-0.5 block font-mono text-[12px] text-muted tabular-nums">
+                  <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[12px] text-muted tabular-nums">
                     {money(price)}
+                    <LinkBadge href={href} />
                   </span>
                 </span>
               </label>

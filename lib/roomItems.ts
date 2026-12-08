@@ -113,3 +113,16 @@ export function mountBadge(item: CatalogItem): MountBadge {
 /** `47″ × 31″`, the footprint as drawn on the plan. */
 export const dimensionsOf = (item: Pick<CatalogItem, "widthInches" | "depthInches">) =>
   `${item.widthInches}″ × ${item.depthInches}″`;
+
+/* ───────────────────────────── Link kinds ───────────────────────────── */
+
+export type LinkKind = "direct" | "estimate";
+
+/**
+ * Product pages a person has opened and confirmed. Everything else is a search
+ * link to a close match, so its price is a typical retail estimate.
+ * Add a URL here only after checking it lands on the exact product.
+ */
+export const VERIFIED_DIRECT_LINKS: ReadonlySet<string> = new Set<string>();
+
+export const linkKind = (href: string): LinkKind => (VERIFIED_DIRECT_LINKS.has(href) ? "direct" : "estimate");

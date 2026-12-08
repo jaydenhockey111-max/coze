@@ -42,6 +42,7 @@ import {
   type Vertex,
 } from "@/lib/roomEngine";
 import { BudgetOptimizer } from "./BudgetOptimizer";
+import { LinkBadge } from "./LinkBadge";
 import { MountChip } from "./MountChip";
 import { Photo } from "./Photo";
 import { useRoom } from "./RoomProvider";
@@ -1027,28 +1028,35 @@ export function RoomArchitect() {
       aria-labelledby="architect-title"
       className="relative mx-auto max-w-[1440px] scroll-mt-20 px-4 pb-28 sm:px-8 lg:pb-36"
     >
-      {/* Guided setup bar: budget, what you already own, then the plan below. */}
+      {/* Specification sheet: budget, room, what you already own. Plan first, browse second. */}
       <div
         id="plan"
         data-plan-bar
         role="group"
-        aria-label="Plan my room"
-        className="scroll-mt-20 border-t border-ink pt-6 pb-8 lg:pt-8"
+        aria-label="Plan my room, specification no. 01"
+        className="scroll-mt-20 border border-ink"
       >
-        <div className="grid grid-cols-[minmax(0,1fr)] gap-x-10 gap-y-6 lg:grid-cols-12">
-          <div className="lg:col-span-3">
-            <p className="font-mono text-[12px] text-muted">Start here</p>
-            <p className="mt-2 font-serif text-[clamp(2.2rem,4vw,3.2rem)] leading-[0.92] tracking-[-0.035em]">
+        <div className="flex items-baseline justify-between gap-4 border-b border-ink bg-surface px-4 py-2.5 font-mono text-[11.5px] sm:px-5">
+          <span className="whitespace-nowrap text-ink">SPECIFICATION NO. 01</span>
+          <span className="text-muted max-sm:hidden">Plan first, browse second</span>
+        </div>
+
+        <div className="grid grid-cols-[minmax(0,1fr)] lg:grid-cols-12">
+          <div className="border-b border-ink p-4 sm:p-5 lg:col-span-3 lg:border-r lg:border-b-0">
+            <p className="font-serif text-[clamp(2.4rem,4vw,3.4rem)] leading-[0.9] tracking-[-0.04em]">
               Plan <em className="italic">my room</em>
+            </p>
+            <p className="mt-3 max-w-[30ch] text-[13px] leading-[1.6] text-muted">
+              Four lines to fill in. The plan below redraws as you go.
             </p>
           </div>
 
-          <div className="lg:col-span-5">
-            <label htmlFor="plan-budget" className="text-[12.5px] text-muted">
-              Budget cap
+          <div className="border-b border-ink p-4 sm:p-5 lg:col-span-4 lg:border-r lg:border-b-0">
+            <label htmlFor="plan-budget" className="font-mono text-[11.5px] text-muted">
+              A. Budget cap
             </label>
-            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-3">
-              <div className="flex h-12 w-[148px] items-center rounded-full border border-ink px-4 focus-within:border-accent">
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-3">
+              <div className="flex h-12 w-[148px] items-center border border-ink px-3 focus-within:border-accent focus-within:shadow-[inset_0_-2px_0_var(--accent)]">
                 <span aria-hidden className="font-mono text-[18px] text-muted">
                   $
                 </span>
@@ -1063,7 +1071,7 @@ export function RoomArchitect() {
                   onBlur={() => changeBudget(Number(budgetText) || DEFAULT_BUDGET)}
                   onKeyDown={(e) => e.key === "Enter" && changeBudget(Number(budgetText) || DEFAULT_BUDGET)}
                   aria-describedby="plan-budget-hint"
-                  className="ml-1 w-full min-w-0 bg-transparent font-mono text-[20px] tracking-[-0.02em] tabular-nums outline-none"
+                  className="ml-1 w-full min-w-0 bg-transparent font-mono text-[20px] tracking-[-0.02em] tabular-nums outline-none focus-visible:outline-none"
                 />
               </div>
               <Chips
@@ -1076,13 +1084,26 @@ export function RoomArchitect() {
               />
             </div>
             <p id="plan-budget-hint" className="mt-3 font-mono text-[11.5px] leading-[1.6] text-muted tabular-nums">
-              A bed, desk and chair start at {money(leanestEssentials(style, owned))}. Taxes and shipping are not counted.
+              A bed, desk and chair start at {money(leanestEssentials(style, owned))}. Excludes tax and shipping.
             </p>
           </div>
 
-          <div className="lg:col-span-4">
-            <p className="text-[12.5px] text-muted">Already own</p>
-            <div role="group" aria-label="Pieces you already own" className="mt-2 flex flex-wrap gap-1.5">
+          <div className="border-b border-ink p-4 sm:p-5 lg:col-span-2 lg:border-r lg:border-b-0">
+            <p className="font-mono text-[11.5px] text-muted">B. Room</p>
+            <p data-plan-dims className="mt-3 font-mono text-[18px] leading-[1.25] tracking-[-0.02em] tabular-nums">
+              {dims}
+            </p>
+            <p className="mt-1 font-mono text-[11.5px] text-muted tabular-nums">
+              {area} sq ft · {segments.length} walls
+            </p>
+            <a href="#architect-plan" className="mt-2 inline-flex min-h-8 items-center text-[12.5px] text-muted underline underline-offset-4 hover:text-ink">
+              Edit on the plan
+            </a>
+          </div>
+
+          <div className="p-4 sm:p-5 lg:col-span-3">
+            <p className="font-mono text-[11.5px] text-muted">C. Already own</p>
+            <div role="group" aria-label="Pieces you already own" className="mt-3 flex flex-wrap gap-1.5">
               {OWNED_KEYS.map((k) => {
                 const on = owned.includes(k);
                 return (
@@ -1101,24 +1122,22 @@ export function RoomArchitect() {
                 );
               })}
             </div>
-            <p className="mt-3 max-w-[40ch] text-[12.5px] leading-[1.6] text-muted">
-              Owned pieces take real floor space at $0, and the plan is drawn around them.
-            </p>
+            <p className="mt-3 text-[12.5px] leading-[1.6] text-muted">Owned pieces take floor space at $0.</p>
           </div>
         </div>
 
-        <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line pt-4">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-ink px-4 sm:px-5">
           <button
             type="button"
             data-plan-advanced
             aria-pressed={advanced}
             onClick={() => setAdvanced((a) => !a)}
-            className="flex h-11 items-center gap-2 text-[13px] font-medium text-muted transition-colors duration-200 hover:text-ink"
+            className="flex h-11 items-center gap-2 font-mono text-[12px] text-muted transition-colors duration-200 hover:text-ink"
           >
-            <span aria-hidden className="grid size-5 place-items-center rounded-full border border-current font-mono text-[12px] leading-none">
+            <span aria-hidden className="grid size-5 place-items-center border border-current leading-none">
               {advanced ? "−" : "+"}
             </span>
-            Advanced
+            D. Advanced
           </button>
           <p className="text-[12.5px] leading-[1.6] text-muted">
             {advanced
@@ -1128,7 +1147,7 @@ export function RoomArchitect() {
         </div>
       </div>
 
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-10 border-t border-line pt-10 lg:grid-cols-12 lg:gap-12 lg:pt-14">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-10 pt-12 lg:grid-cols-12 lg:gap-12 lg:pt-16">
         {/* Copy and controls */}
         <div className="flex flex-col lg:col-span-4 lg:pt-2">
           <p className="font-mono text-[12px] text-muted">Room architect / Plate 02</p>
@@ -1270,6 +1289,7 @@ export function RoomArchitect() {
             </div>
             <svg
               ref={svgRef}
+              id="architect-plan"
               data-architect-plan
               data-walls={segments.length}
               viewBox={`${VB_X} ${VB_Y} ${VB_W} ${VB_H}`}
@@ -1910,7 +1930,7 @@ function Inspector({
       animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
       exit={{ opacity: 0, y: 20, scale: 0.97, transition: { duration: 0.18 } }}
       transition={{ type: "spring", stiffness: 420, damping: 32 }}
-      className="fixed right-3 bottom-3 left-3 z-[70] max-h-[calc(100svh-96px)] overflow-y-auto rounded-[18px] border border-glass-edge bg-glass p-4 text-ink shadow-lift backdrop-blur-2xl backdrop-saturate-150 sm:right-6 sm:bottom-6 sm:left-auto sm:w-[360px] sm:p-5"
+      className="fixed inset-x-0 bottom-0 z-[70] max-h-[min(78svh,calc(100svh-96px))] overflow-y-auto overscroll-contain rounded-t-[18px] border border-b-0 border-glass-edge bg-glass p-4 pb-[max(20px,env(safe-area-inset-bottom))] text-ink shadow-lift backdrop-blur-2xl backdrop-saturate-150 sm:right-6 sm:bottom-6 sm:left-auto sm:w-[360px] sm:rounded-[18px] sm:border-b sm:p-5 sm:pb-5"
     >
       <div className="flex gap-4">
         <motion.span
@@ -1945,8 +1965,9 @@ function Inspector({
         <p className="font-mono text-[22px] font-medium tracking-tight tabular-nums">{money(item.price)}</p>
         <p className="font-mono text-[11px] text-muted tabular-nums">{dimensionsOf(item)}</p>
       </div>
-      <div className="mt-2">
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
         <MountChip item={item} />
+        <LinkBadge href={item.affiliateUrl} />
       </div>
       <div className="mt-4 grid gap-2">
         <motion.button
