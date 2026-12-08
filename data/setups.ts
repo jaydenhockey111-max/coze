@@ -30,11 +30,11 @@ export interface Product {
   category: Category;
   /** One sentence, design-magazine voice, about material and feel. */
   note: string;
-  /** Outbound shop link. Defaults to an Amazon search for brand + name. */
+  /** Outbound shop link. Defaults to an Amazon search by brand and product name. */
   href: string;
   /**
-   * Link text without the arrow, when it should name the real destination
-   * (e.g. "Search Amazon"). Falls back to "Shop at {brand}".
+   * Link text without the arrow, when the link goes somewhere other than an
+   * Amazon search. Falls back to "Search Amazon".
    */
   shopLabel?: string;
   /**
@@ -44,9 +44,8 @@ export interface Product {
   match?: "similar";
   /** Where the price comes from, shown under it when it is not exact. */
   priceNote?: string;
-  /** Pin position as a percentage of the 4:5 photo crop. Kept within 15–85. */
-  x: number;
-  y: number;
+  /** Percentage coordinates in the 4:5 crop, when the photo has a visible match. */
+  pin?: { x: number; y: number };
 }
 
 export interface Setup {
@@ -64,7 +63,7 @@ export interface Setup {
   products: Product[];
 }
 
-/** Outbound Amazon search for the exact product. Opens in a new tab. */
+/** Outbound Amazon search by brand and product name. */
 const shopUrl = (brand: string, name: string) =>
   `https://www.amazon.com/s?${new URLSearchParams({ k: `${brand} ${name}` })}`;
 
@@ -78,15 +77,21 @@ export function photoUrl(photo: string, width: number) {
 function p(
   setupId: string,
   slug: string,
-  rest: Omit<Product, "id" | "href"> & { href?: string },
+  { x, y, href, ...details }: Omit<Product, "id" | "href" | "pin"> & { href?: string } &
+    ({ x: number; y: number } | { x?: never; y?: never }),
 ): Product {
   const id = `${setupId}-${slug}`;
-  return { id, href: shopUrl(rest.brand, rest.name), ...rest };
+  return {
+    ...details,
+    id,
+    href: href ?? shopUrl(details.brand, details.name),
+    pin: x === undefined ? undefined : { x, y },
+  };
 }
 
 /** Link text for a product, without the trailing arrow. */
-export const shopLabel = (product: Pick<Product, "brand" | "shopLabel">) =>
-  product.shopLabel ?? `Shop at ${product.brand}`;
+export const shopLabel = (product: Pick<Product, "shopLabel">) =>
+  product.shopLabel ?? "Search Amazon";
 
 export const SETUPS: Setup[] = [
   {
@@ -117,7 +122,6 @@ export const SETUPS: Setup[] = [
         y: 40,
       }),
       p("paper-room", "bud-vase", {
-        shopLabel: "Search Amazon",
         brand: "Kinto",
         name: "Loop Stoneware Bud Vase",
         price: 38,
@@ -127,7 +131,6 @@ export const SETUPS: Setup[] = [
         y: 50,
       }),
       p("paper-room", "trestle-desk", {
-        shopLabel: "Search Amazon",
         brand: "Hem",
         name: "Trestle Writing Desk, Oiled Oak",
         price: 649,
@@ -137,17 +140,15 @@ export const SETUPS: Setup[] = [
         y: 68,
       }),
       p("paper-room", "bentwood-chair", {
-        shopLabel: "Search Amazon",
         brand: "Muuto",
         name: "Visu Chair, Walnut Shell",
         price: 425,
         category: "Seating",
         note: "A steamed walnut veneer shell floats on a thin black steel frame, warm where you touch it and nearly invisible everywhere else.",
-        x: 50,
-        y: 62,
+        x: 49,
+        y: 56,
       }),
       p("paper-room", "desk-sleeve", {
-        shopLabel: "Search Amazon",
         brand: "Hender Scheme",
         name: "Vegetable-Tanned Document Sleeve",
         price: 186,
@@ -157,14 +158,11 @@ export const SETUPS: Setup[] = [
         y: 57,
       }),
       p("paper-room", "linen-runner", {
-        shopLabel: "Search Amazon",
         brand: "Fog Linen Work",
         name: "Washed Linen Floor Runner",
         price: 98,
         category: "Textiles",
         note: "Heavyweight Lithuanian linen with a slubbed hand, made to soften the clack of chair legs on pale oak boards.",
-        x: 32,
-        y: 85,
       }),
     ],
   },
@@ -194,8 +192,6 @@ export const SETUPS: Setup[] = [
         price: 129,
         category: "Tech",
         note: "A single block of oiled American walnut with a felt underside, tilting the screen up without a hint of plastic.",
-        x: 36,
-        y: 55,
       }),
       p("filament-walnut", "radio", {
         brand: "Sangean",
@@ -203,8 +199,6 @@ export const SETUPS: Setup[] = [
         price: 139,
         category: "Tech",
         note: "A walnut cabinet and a single weighted tuning dial, tuned by feel, the way radios were meant to be.",
-        x: 16,
-        y: 78,
       }),
       p("filament-walnut", "desk-pad", {
         brand: "Orbitkey",
@@ -212,8 +206,6 @@ export const SETUPS: Setup[] = [
         price: 79,
         category: "Objects",
         note: "Full-grain leather that picks up every coffee ring and wrist rest as a kind of diary.",
-        x: 68,
-        y: 80,
       }),
       p("filament-walnut", "butcher-top", {
         brand: "IKEA",
@@ -243,8 +235,6 @@ export const SETUPS: Setup[] = [
         price: 2199,
         category: "Tech",
         note: "A pale, softly curved chassis with a single halo of light that reads more as sculpture than as a gaming tower.",
-        x: 16,
-        y: 45,
       }),
       p("afterglow-rig", "monitor", {
         brand: "Alienware",
@@ -261,8 +251,6 @@ export const SETUPS: Setup[] = [
         price: 179,
         category: "Lighting",
         note: "An asymmetric beam that washes the desk without touching the screen, with a rear glow set to dim amber.",
-        x: 70,
-        y: 17,
       }),
       p("afterglow-rig", "keyboard", {
         brand: "Keychron",
@@ -270,8 +258,8 @@ export const SETUPS: Setup[] = [
         price: 219,
         category: "Tech",
         note: "A CNC-milled aluminium case with a gasket mount, so every keystroke lands with a soft, muffled thock.",
-        x: 74,
-        y: 82,
+        x: 42,
+        y: 85,
       }),
       p("afterglow-rig", "desk-mat", {
         brand: "Grovemade",
@@ -279,7 +267,7 @@ export const SETUPS: Setup[] = [
         price: 90,
         category: "Textiles",
         note: "Dense merino felt that absorbs both sound and light, keeping the desk surface matte and silent.",
-        x: 42,
+        x: 68,
         y: 85,
       }),
       p("afterglow-rig", "oak-desk", {
@@ -288,8 +276,8 @@ export const SETUPS: Setup[] = [
         price: 1490,
         category: "Furniture",
         note: "Solid European oak with rounded edges, its warm grain the one analog thing in a room full of signal.",
-        x: 22,
-        y: 76,
+        x: 18,
+        y: 71,
       }),
     ],
   },
@@ -337,8 +325,8 @@ export const SETUPS: Setup[] = [
         price: 1999,
         category: "Seating",
         note: "Semi-aniline leather that creases and darkens where you sit, recording a decade of Sunday afternoons.",
-        x: 84,
-        y: 62,
+        x: 85,
+        y: 54,
       }),
       p("long-living", "lounge-chair", {
         brand: "Frama",
@@ -355,8 +343,8 @@ export const SETUPS: Setup[] = [
         price: 139,
         category: "Objects",
         note: "Hand-braided seagrass in a loose, uneven weave that keeps throws within reach and plants within a soft border.",
-        x: 66,
-        y: 58,
+        x: 77,
+        y: 62,
       }),
     ],
   },
@@ -377,8 +365,8 @@ export const SETUPS: Setup[] = [
         price: 289,
         category: "Lighting",
         note: "Brushed brass arms ending in frosted globes, scattering a low warm glow like a constellation on a dimmer.",
-        x: 55,
-        y: 27,
+        x: 40,
+        y: 25,
       }),
       p("low-hours", "canvas-pair", {
         brand: "Juniper Print Shop",
@@ -386,8 +374,8 @@ export const SETUPS: Setup[] = [
         price: 140,
         category: "Wall",
         note: "Thick troweled gesso in chalk white, which turns into topography as soon as the lamp clicks on.",
-        x: 28,
-        y: 30,
+        x: 23,
+        y: 33,
       }),
       p("low-hours", "channel-bed", {
         brand: "Castlery",
@@ -404,8 +392,8 @@ export const SETUPS: Setup[] = [
         price: 149,
         category: "Seating",
         note: "A shaggy cream fleece cushion perched on thin gold legs, equal parts footrest and soft sculpture.",
-        x: 68,
-        y: 72,
+        x: 75,
+        y: 70,
       }),
       p("low-hours", "table-lamp", {
         brand: "Pooky",
@@ -413,7 +401,7 @@ export const SETUPS: Setup[] = [
         price: 118,
         category: "Lighting",
         note: "A hand-pleated linen shade that dims the bulb to a candle-warm 2700K glow across charcoal paint.",
-        x: 61,
+        x: 51,
         y: 47,
       }),
       p("low-hours", "zebra-rug", {
@@ -444,8 +432,8 @@ export const SETUPS: Setup[] = [
         price: 89,
         category: "Lighting",
         note: "A long brushed-nickel arc that reaches over the table like a reading arm, its dome hung exactly at eye height.",
-        x: 28,
-        y: 18,
+        x: 83,
+        y: 23,
       }),
       p("greenhouse-table", "olive-stem", {
         brand: "Afloral",
@@ -462,8 +450,8 @@ export const SETUPS: Setup[] = [
         price: 119,
         category: "Furniture",
         note: "A lacquered round top on four slim legs, small enough for tea for two and steady enough for a laptop.",
-        x: 36,
-        y: 62,
+        x: 41,
+        y: 50,
       }),
       p("greenhouse-table", "chair", {
         brand: "Article",
@@ -471,8 +459,8 @@ export const SETUPS: Setup[] = [
         price: 159,
         category: "Seating",
         note: "Steam-bent ash washed nearly white, so it practically disappears into the sunlit wall behind it.",
-        x: 65,
-        y: 60,
+        x: 68,
+        y: 47,
       }),
       p("greenhouse-table", "planter", {
         brand: "Bloomscape",
@@ -481,7 +469,7 @@ export const SETUPS: Setup[] = [
         category: "Plants",
         note: "Paddle-shaped leaves fanning out of a matte white stoneware pot, giving a corner the scale of a palm house.",
         x: 83,
-        y: 66,
+        y: 46,
       }),
       p("greenhouse-table", "shag-rug", {
         brand: "Rugs USA",

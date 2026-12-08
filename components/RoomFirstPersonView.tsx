@@ -7,7 +7,7 @@ import * as THREE from "three";
 import type { CatalogCategory, Style } from "@/data/catalog";
 import { money } from "@/lib/format";
 import { CEILING, EYE, IN, buildRoomScene, type LightMode } from "@/lib/room3d";
-import type { Pt, RoomLayout } from "@/lib/roomEngine";
+import { framePoint, type Pt, type RoomLayout } from "@/lib/roomEngine";
 import { useRoom } from "./RoomProvider";
 
 /**
@@ -57,6 +57,22 @@ const MOVE_KEYS = new Set([
   "ShiftRight",
 ]);
 
+type PresetKey = "door" | "desk" | "lounge" | "night";
+/** A camera pose in plan inches and radians. */
+interface Goal {
+  x: number;
+  y: number;
+  yaw: number;
+  pitch: number;
+}
+
+const PRESETS: { key: PresetKey; label: string }[] = [
+  { key: "door", label: "Doorway Entrance" },
+  { key: "desk", label: "Desk Corner" },
+  { key: "lounge", label: "Lounge View" },
+  { key: "night", label: "After Hours 2700K" },
+];
+
 interface Props {
   layout: RoomLayout;
   style: Style | "Any";
@@ -74,6 +90,8 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
   const [locked, setLocked] = useState(false);
   const [coarse, setCoarse] = useState(false);
   const [moved, setMoved] = useState(false);
+  const [hoverId, setHoverId] = useState<string | null>(null);
+  const [preset, setPreset] = useState<PresetKey | null>(null);
 
   const hostRef = useRef<HTMLDivElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
@@ -83,6 +101,11 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
   const modeTarget = useRef(mode === "night" ? 1 : 0);
   const pickAt = useRef<((x: number, y: number) => string | null) | null>(null);
   const lookIdRef = useRef<string | null>(null);
+  const hoverRef = useRef<string | null>(null);
+  const hoverTimer = useRef(0);
+  const pinEls = useRef(new Map<string, HTMLButtonElement>());
+  const goal = useRef<Goal | null>(null);
+  const presets = useRef<Record<PresetKey, Goal> | null>(null);
   const lockReleasedAt = useRef(0);
   const reduceRef = useRef(reduce);
   reduceRef.current = reduce;
@@ -90,7 +113,7 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
   onExitRef.current = onExit;
 
   const placedIndex = new Map(layout.placed.map((p, i) => [p.item.id, i]));
-  const shownId = pinnedId ?? lookId;
+  const shownId = pinnedId ?? hoverId ?? lookId;
   const shown = shownId ? layout.placed.find((p) => p.item.id === shownId) : undefined;
   const shownIndex = shownId ? (placedIndex.get(shownId) ?? 0) : 0;
 
@@ -131,7 +154,7 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     const canvas = renderer.domElement;
@@ -147,9 +170,13 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
     const pos: Pt = { x: built.start.x, y: built.start.y };
     view.current = { yaw: built.start.yaw, pitch: -0.06, targetYaw: built.start.yaw, targetPitch: -0.06 };
 
+    let W = 1;
+    let H = 1;
     const resize = () => {
       const w = host.clientWidth || 1;
       const h = host.clientHeight || 1;
+      W = w;
+      H = h;
       renderer.setSize(w, h);
       camera.aspect = w / h;
       camera.fov = camera.aspect < 0.8 ? 78 : 66;
@@ -176,6 +203,59 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
       return hit ? itemOf(hit.object) : null;
     };
     pickAt.current = pick;
+
+    /* Cinematic viewpoints, each snapped to open floor and aimed at what it shows. */
+    const nearStand = (p: Pt): Pt => {
+      if (built.canStand(p)) return p;
+      for (let r = 6; r <= 90; r += 6) {
+        for (let k = 0; k < 16; k++) {
+          const a = (k / 16) * Math.PI * 2;
+          const q = { x: p.x + Math.cos(a) * r, y: p.y + Math.sin(a) * r };
+          if (built.canStand(q)) return q;
+        }
+      }
+      return { x: built.start.x, y: built.start.y };
+    };
+    const aim = (from: Pt, to: Pt, toY: number): Goal => ({
+      x: from.x,
+      y: from.y,
+      yaw: Math.atan2(-(to.x - from.x), -(to.y - from.y)),
+      pitch: Math.max(-0.5, Math.min(0.3, Math.atan2(toY - EYE, Math.hypot(to.x - from.x, to.y - from.y)))),
+    });
+    const bounds = layout.bounds;
+    const centre = { x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h / 2 };
+    const startGoal: Goal = { x: built.start.x, y: built.start.y, yaw: built.start.yaw, pitch: -0.06 };
+    const doorway = (() => {
+      const o = layout.openings.find((x) => x.kind === "door");
+      const seg = o ? layout.segments.find((x) => x.id === o.wall) : undefined;
+      if (!o || !seg || seg.curved) return startGoal;
+      const at = nearStand(framePoint(seg, o.offsetInches + o.widthInches / 2, 26));
+      return aim(at, centre, 44);
+    })();
+    const around = (kinds: string[], dx: number, dy: number): Goal | null => {
+      const placed = layout.placed.find((p) => kinds.includes(p.item.category));
+      if (!placed) return null;
+      const b = placed.box;
+      const ux = { x: Math.cos(b.a), y: Math.sin(b.a) };
+      const uy = { x: -Math.sin(b.a), y: Math.cos(b.a) };
+      const side = [1, -1]
+        .map((sx) => ({ x: b.cx + ux.x * sx * dx + uy.x * dy, y: b.cy + ux.y * sx * dx + uy.y * dy }))
+        .map((q) => (built.canStand(q) ? q : null))
+        .find(Boolean);
+      const at = side ?? nearStand({ x: b.cx + uy.x * dy, y: b.cy + uy.y * dy });
+      return aim(at, { x: b.cx, y: b.cy }, 30);
+    };
+    presets.current = {
+      door: doorway,
+      desk: around(["desk"], 52 + 30, 46) ?? startGoal,
+      lounge: around(["bed_sofa", "seating"], 20, 96) ?? startGoal,
+      night: startGoal,
+    };
+
+    const pinV = new THREE.Vector3();
+    const occDir = new THREE.Vector3();
+    const occRay = new THREE.Raycaster();
+    const hidden = new Map<string, boolean>();
 
     let raf = 0;
     let last = performance.now();
@@ -204,10 +284,30 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
       fwd += -stick.current.y;
       side += stick.current.x;
 
+      // Glide to a viewpoint; any walking or turning input takes the camera back.
+      if (goal.current && (Math.abs(fwd) > 0.02 || Math.abs(side) > 0.02 || turn)) {
+        goal.current = null;
+        setPreset(null);
+      }
+      const gl = goal.current;
+      if (gl) {
+        const f = reduceRef.current ? 1 : 1 - Math.exp(-dt * 3.2);
+        pos.x += (gl.x - pos.x) * f;
+        pos.y += (gl.y - pos.y) * f;
+        const dyaw = Math.atan2(Math.sin(gl.yaw - v.targetYaw), Math.cos(gl.yaw - v.targetYaw));
+        v.targetYaw += dyaw * f;
+        v.yaw = v.targetYaw;
+        v.targetPitch += (gl.pitch - v.targetPitch) * f;
+        v.pitch = v.targetPitch;
+        if (Math.hypot(gl.x - pos.x, gl.y - pos.y) < 0.4 && Math.abs(dyaw) < 0.004) goal.current = null;
+      }
+
       v.targetYaw += turn * TURN * dt;
       const ease = 1 - Math.exp(-dt * 16);
-      v.yaw += (v.targetYaw - v.yaw) * ease;
-      v.pitch += (v.targetPitch - v.pitch) * ease;
+      if (!gl) {
+        v.yaw += (v.targetYaw - v.yaw) * ease;
+        v.pitch += (v.targetPitch - v.pitch) * ease;
+      }
 
       const len = Math.hypot(fwd, side);
       if (len > 0.02) {
@@ -255,6 +355,33 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
         }
       }
       renderer.render(built.scene, camera);
+
+      // Editorial tag pins: project each piece's anchor onto the screen.
+      camera.updateMatrixWorld();
+      const testOcclusion = frame % 6 === 0;
+      for (const [id, el] of pinEls.current) {
+        const a = built.anchors.get(id);
+        if (!a) continue;
+        pinV.copy(a).project(camera);
+        const dist = camera.position.distanceTo(a);
+        let on = pinV.z < 1 && Math.abs(pinV.x) < 1.04 && Math.abs(pinV.y) < 1.04 && dist < 10;
+        if (on && testOcclusion) {
+          occDir.copy(a).sub(camera.position).normalize();
+          occRay.set(camera.position, occDir);
+          occRay.far = dist;
+          const hit = occRay.intersectObjects(built.pickables, true)[0];
+          hidden.set(id, !!hit && itemOf(hit.object) !== id && hit.distance < dist - 0.12);
+        }
+        on = on && !hidden.get(id);
+        el.style.visibility = on ? "visible" : "hidden";
+        if (on) {
+          const x = (pinV.x * 0.5 + 0.5) * W;
+          const y = (-pinV.y * 0.5 + 0.5) * H;
+          el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+          el.style.zIndex = String(Math.max(1, Math.round(1000 - dist * 100)));
+          el.style.opacity = String(Math.max(0.55, Math.min(1, 1.35 - dist / 8)).toFixed(2));
+        }
+      }
     };
     raf = requestAnimationFrame(tick);
     setReady(true);
@@ -267,6 +394,7 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
     const onMouseMove = (e: MouseEvent) => {
       if (document.pointerLockElement !== canvas) return;
       const v = view.current;
+      goal.current = null;
       v.targetYaw -= e.movementX * 0.0022;
       v.targetPitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, v.targetPitch - e.movementY * 0.0022));
     };
@@ -320,7 +448,22 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
   /* ── Drag to look (mouse, pen and touch alike) ── */
   const drag = useRef<{ id: number; x: number; y: number; sx: number; sy: number; t: number; touch: boolean } | null>(null);
 
+  const showHover = (id: string) => {
+    window.clearTimeout(hoverTimer.current);
+    hoverRef.current = id;
+    setHoverId(id);
+  };
+  const hideHoverSoon = () => {
+    window.clearTimeout(hoverTimer.current);
+    hoverRef.current = null;
+    // A short grace lets the pointer travel from a pin into its card.
+    hoverTimer.current = window.setTimeout(() => setHoverId(null), 280);
+  };
+  useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
+
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    goal.current = null;
+    setPreset(null);
     if (drag.current || (e.pointerType === "mouse" && e.button !== 0)) return;
     if (document.pointerLockElement) return;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -328,6 +471,15 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
   };
   const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const d = drag.current;
+    if (!d && e.pointerType === "mouse" && pickAt.current) {
+      // Hovering a piece of furniture opens its product card.
+      const r = e.currentTarget.getBoundingClientRect();
+      const id = pickAt.current(((e.clientX - r.left) / r.width) * 2 - 1, -(((e.clientY - r.top) / r.height) * 2 - 1));
+      if (id) {
+        if (id !== hoverRef.current) showHover(id);
+      } else if (hoverRef.current) hideHoverSoon();
+      return;
+    }
     if (!d || d.id !== e.pointerId) return;
     const dx = e.clientX - d.x;
     const dy = e.clientY - d.y;
@@ -364,6 +516,15 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
     }
   };
 
+  const goTo = (key: PresetKey) => {
+    const g = presets.current?.[key];
+    if (!g) return;
+    setPreset(key);
+    if (key === "night") setMode("night");
+    goal.current = { ...g };
+    setMoved(true);
+  };
+
   const onStick = useCallback((x: number, y: number) => {
     stick.current = { x, y };
     if (x || y) setMoved(true);
@@ -387,7 +548,7 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
       {/* The 3D view. touch-none keeps the page still while you look around. */}
       <div
         ref={hostRef}
-        className={`absolute inset-0 touch-none select-none ${locked ? "cursor-none" : "cursor-grab active:cursor-grabbing"}`}
+        className={`absolute inset-0 touch-none select-none ${locked ? "cursor-none" : hoverId ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"}`}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -420,6 +581,49 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Editorial tag pins, floated over each piece by the frame loop. */}
+      {!failed && (
+        <div className="pointer-events-none absolute inset-0 isolate overflow-hidden">
+          {layout.placed.map((p) => {
+            const on = shownId === p.item.id;
+            const saved = room.isSaved(p.item.id);
+            return (
+              <button
+                key={p.item.id}
+                ref={(el) => {
+                  if (el) pinEls.current.set(p.item.id, el);
+                  else pinEls.current.delete(p.item.id);
+                }}
+                type="button"
+                data-first-person-pin={p.item.id}
+                aria-label={`${p.item.brand} ${p.item.name}, ${money(p.item.price)}`}
+                aria-expanded={pinnedId === p.item.id}
+                onClick={() => setPinnedId((cur) => (cur === p.item.id ? null : p.item.id))}
+                onPointerEnter={() => showHover(p.item.id)}
+                onPointerLeave={hideHoverSoon}
+                onFocus={() => showHover(p.item.id)}
+                onBlur={hideHoverSoon}
+                className="pointer-events-auto invisible absolute top-0 left-0 flex flex-col items-center will-change-transform"
+              >
+                <span
+                  className={`flex items-center gap-1.5 rounded-[2px] border bg-paper px-2 py-[5px] font-mono text-[10.5px] leading-none text-receipt-ink shadow-[0_6px_16px_-8px_rgba(20,19,17,0.55)] transition-[border-color,box-shadow] duration-200 ${
+                    on ? "border-accent shadow-[0_0_0_1px_var(--accent)]" : "border-receipt-ink"
+                  }`}
+                >
+                  <span aria-hidden className="grid size-[9px] shrink-0 place-items-center rounded-full bg-accent text-[7px] text-paper">
+                    {saved ? "✓" : ""}
+                  </span>
+                  <span className="max-w-[15ch] truncate font-sans text-[11px] font-medium max-sm:hidden">{p.item.name}</span>
+                  <span className="tabular-nums">{money(p.item.price)}</span>
+                </span>
+                <span aria-hidden className="h-3 w-px bg-receipt-ink" />
+                <span aria-hidden className="size-[7px] rounded-full bg-accent ring-2 ring-paper" />
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Crosshair */}
       {!failed && (
@@ -500,8 +704,8 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
         </div>
       </div>
 
-      {/* The piece under the crosshair (or the one you tapped). */}
-      <div className="pointer-events-none absolute inset-x-0 top-[68px] flex justify-center px-3 sm:top-auto sm:bottom-6">
+      {/* Editorial product preview: the piece you hover, tap or look at. */}
+      <div className="pointer-events-none absolute inset-x-0 top-[112px] flex justify-center px-3 sm:top-auto sm:bottom-[76px]">
         <AnimatePresence mode="wait">
           {shown && (
             <motion.div
@@ -511,46 +715,111 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 8, transition: { duration: 0.15 } }}
               transition={SPRING}
-              className="pointer-events-auto w-full max-w-[420px] rounded-[4px] border border-glass-edge bg-glass p-4 shadow-[var(--shadow-lift)] backdrop-blur-xl sm:p-5"
+              onPointerEnter={() => window.clearTimeout(hoverTimer.current)}
+              onPointerLeave={hideHoverSoon}
+              className="pointer-events-auto relative flex w-full max-w-[460px] gap-3.5 rounded-[4px] border border-glass-edge bg-glass p-3 shadow-[var(--shadow-lift)] backdrop-blur-xl sm:gap-4 sm:p-4"
             >
-              <div className="flex items-baseline justify-between gap-3 font-mono text-[11px] text-muted tabular-nums">
-                <span className="truncate">
-                  {String(shownIndex + 1).padStart(2, "0")} · {shown.item.brand} · {CATEGORY_LABEL[shown.item.category]}
-                </span>
-                <span>
-                  {shown.item.widthInches}″ × {shown.item.depthInches}″
-                </span>
+              <div className="relative size-[84px] shrink-0 overflow-hidden rounded-[2px] border border-line bg-surface sm:size-[132px]">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={shown.item.imageUrl}
+                  alt={`${shown.item.brand} ${shown.item.name}`}
+                  width={264}
+                  height={264}
+                  loading="eager"
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  data-first-person-photo
+                  className="size-full object-cover"
+                />
+                <span aria-hidden className="photo-tint pointer-events-none absolute inset-0" />
               </div>
-              <div className="mt-2 flex items-end justify-between gap-4">
-                <p className="min-w-0 font-serif text-[clamp(1.5rem,4.5vw,2rem)] leading-[0.98] tracking-[-0.02em]">{shown.item.name}</p>
-                <p className="shrink-0 font-mono text-[17px] tracking-[-0.02em] tabular-nums">{money(shown.item.price)}</p>
-              </div>
-              <p className="mt-2 line-clamp-2 text-[13px] leading-[1.55] text-muted max-sm:hidden">{shown.item.materialNote}</p>
-              <div className="mt-3.5 flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => room.toggleSaved(shown.item.id)}
-                  aria-pressed={room.isSaved(shown.item.id)}
-                  className={`h-11 flex-1 rounded-full px-4 text-[13px] font-semibold transition-colors duration-200 ${
-                    room.isSaved(shown.item.id) ? "border border-accent text-accent" : "bg-accent text-[#F5F2EB] hover:brightness-110"
-                  }`}
-                >
-                  {room.isSaved(shown.item.id) ? "✓ In My Room — remove" : "+ Add to My Room"}
-                </button>
-                <a
-                  href={shown.item.affiliateUrl}
-                  target="_blank"
-                  rel="noopener noreferrer sponsored"
-                  aria-label={`Shop ${shown.item.brand} ${shown.item.name}, opens in a new tab`}
-                  className="grid h-11 shrink-0 place-items-center rounded-full border border-ink px-4 text-[13px] font-semibold transition-colors duration-200 hover:bg-ink hover:text-canvas"
-                >
-                  Shop at {shown.item.brand} ↗
-                </a>
+              <div className="flex min-w-0 flex-1 flex-col">
+                <div className="flex items-baseline justify-between gap-2 font-mono text-[10.5px] text-muted tabular-nums">
+                  <span className="truncate">
+                    {String(shownIndex + 1).padStart(2, "0")} · {shown.item.brand} · {CATEGORY_LABEL[shown.item.category]}
+                  </span>
+                  {pinnedId === shown.item.id && (
+                    <button
+                      type="button"
+                      onClick={() => setPinnedId(null)}
+                      aria-label="Close product card"
+                      className="-mt-1 -mr-1 grid size-8 shrink-0 place-items-center text-[15px] text-muted hover:text-ink"
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+                <p className="mt-1 font-serif text-[clamp(1.35rem,4.2vw,1.85rem)] leading-[0.98] tracking-[-0.02em]">{shown.item.name}</p>
+                <p className="mt-1.5 font-mono text-[15px] tracking-[-0.02em] tabular-nums">
+                  {money(shown.item.price)}
+                  <span className="ml-2 text-[11px] text-muted">
+                    {shown.item.widthInches}″ × {shown.item.depthInches}″
+                  </span>
+                </p>
+                <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-[1.5] text-muted max-sm:hidden">{shown.item.materialNote}</p>
+                <div className="mt-auto flex flex-wrap gap-2 pt-2.5">
+                  <button
+                    type="button"
+                    onClick={() => room.toggleSaved(shown.item.id)}
+                    aria-pressed={room.isSaved(shown.item.id)}
+                    className={`h-11 flex-1 rounded-full px-3 text-[12.5px] font-semibold whitespace-nowrap transition-colors duration-200 ${
+                      room.isSaved(shown.item.id) ? "border border-accent text-accent" : "bg-accent text-[#F5F2EB] hover:brightness-110"
+                    }`}
+                  >
+                    {room.isSaved(shown.item.id) ? "✓ In My Room" : "+ Add to My Room"}
+                  </button>
+                  <a
+                    href={shown.item.affiliateUrl}
+                    target="_blank"
+                    rel="noopener noreferrer sponsored"
+                    aria-label={`Search Amazon for ${shown.item.brand} ${shown.item.name}, opens in a new tab`}
+                    className="grid h-11 shrink-0 place-items-center rounded-full border border-ink px-3.5 text-[12.5px] font-semibold transition-colors duration-200 hover:bg-ink hover:text-canvas"
+                  >
+                    Search Amazon ↗
+                  </a>
+                </div>
               </div>
             </motion.div>
           )}
         </AnimatePresence>
       </div>
+
+      {/* Camera presets. */}
+      {!failed && (
+        <div
+          role="group"
+          aria-label="Camera viewpoints"
+          className="pointer-events-none absolute inset-x-0 bottom-[calc(max(20px,env(safe-area-inset-bottom))+128px)] flex justify-start overflow-x-auto px-4 sm:bottom-5 sm:justify-center sm:overflow-visible"
+        >
+          <div className="pointer-events-auto flex gap-1.5 rounded-full border border-glass-edge bg-glass p-1 backdrop-blur-xl">
+            {PRESETS.map((o) => {
+              const on = preset === o.key;
+              return (
+                <button
+                  key={o.key}
+                  type="button"
+                  data-camera-preset={o.key}
+                  aria-pressed={on}
+                  onClick={() => goTo(o.key)}
+                  className={`relative h-9 shrink-0 rounded-full px-3.5 text-[12px] font-medium whitespace-nowrap transition-colors duration-300 ${
+                    on ? "text-canvas" : "text-muted hover:text-ink"
+                  }`}
+                >
+                  {on && (
+                    <motion.span
+                      layoutId="fp-preset"
+                      className="absolute inset-0 rounded-full bg-ink"
+                      transition={{ type: "spring", stiffness: 480, damping: 32 }}
+                    />
+                  )}
+                  <span className="relative">{o.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Controls: a stick on touch screens, key hints and pointer lock on desktop. */}
       {!failed &&
@@ -575,7 +844,8 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
           </>
         ) : (
           <div className="pointer-events-none absolute inset-x-0 bottom-0 hidden items-end justify-between gap-4 p-5 sm:flex">
-            <p className="rounded-full border border-glass-edge bg-glass px-4 py-2.5 font-mono text-[11px] text-muted backdrop-blur-xl">
+            <span aria-hidden className="2xl:hidden" />
+            <p className="hidden rounded-full border border-glass-edge bg-glass px-4 py-2.5 font-mono text-[11px] text-muted backdrop-blur-xl 2xl:block">
               <span className="text-ink">W A S D</span> or <span className="text-ink">↑ ↓</span> walk ·{" "}
               <span className="text-ink">← →</span> turn · drag to look · <span className="text-ink">Esc</span> exits
             </p>

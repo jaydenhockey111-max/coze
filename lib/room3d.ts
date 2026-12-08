@@ -70,7 +70,7 @@ const C = {
   clay: "#B0674B",
   ceramic: "#E3DACB",
   screen: "#1C1A18",
-  lamp2700: "#FFB46B",
+  lamp2700: "#FF9E44",
   sunDay: "#FFE6C2",
 } as const;
 
@@ -229,6 +229,21 @@ const paintGrain: Paint = (g, s, r) => {
   }
 };
 
+/** Brushed metal: long horizontal streaks, used as a multiplier over brass or matte black. */
+const paintBrushed: Paint = (g, s, r) => {
+  g.fillStyle = "#E4DED3";
+  g.fillRect(0, 0, s, s);
+  for (let i = 0; i < 900; i++) {
+    const y = r() * s;
+    g.strokeStyle = r() > 0.5 ? "rgba(255,250,240,0.22)" : "rgba(70,60,50,0.14)";
+    g.lineWidth = 0.4 + r() * 0.8;
+    g.beginPath();
+    g.moveTo(0, y);
+    g.lineTo(s, y + (r() - 0.5) * 2);
+    g.stroke();
+  }
+};
+
 /** Woven upholstery: a fine cross-hatch multiplier. */
 const paintWeave: Paint = (g, s, r) => {
   g.fillStyle = "#EEE8DE";
@@ -371,6 +386,7 @@ interface Kit {
   anisotropy: number;
   grain: THREE.Texture;
   weave: THREE.Texture;
+  brushed: THREE.Texture;
   cache: Map<string, THREE.Material>;
   /** Every texture painted for this room, so it can all be freed on exit. */
   textures: THREE.Texture[];
@@ -400,7 +416,7 @@ function matte(kit: Kit, tone: string, rough = 0.8, metal = 0): THREE.MeshStanda
   const key = `matte:${tone}:${rough}:${metal}`;
   let m = kit.cache.get(key) as THREE.MeshStandardMaterial | undefined;
   if (!m) {
-    m = new THREE.MeshStandardMaterial({ color: tone, roughness: rough, metalness: metal });
+    m = new THREE.MeshStandardMaterial({ color: tone, roughness: rough, metalness: metal, map: metal > 0.3 ? kit.brushed : null });
     kit.cache.set(key, m);
   }
   return m;
@@ -1166,6 +1182,8 @@ export interface RoomScene {
   start: { x: number; y: number; yaw: number };
   /** True when a body of BODY_RADIUS fits at plan point p. */
   canStand: (p: Pt, from?: Pt) => boolean;
+  /** Where each placed piece's pin floats: top-centre of the piece, world metres. */
+  anchors: Map<string, THREE.Vector3>;
   /** Meshes to ray-cast against; furniture carries `userData.itemId` on its group. */
   pickables: THREE.Object3D[];
   /** Blends every light from daylight (0) to after hours (1). */
@@ -1205,6 +1223,7 @@ export function buildRoomScene(layout: RoomLayout, style: Style | "Any", anisotr
     anisotropy,
     grain: tex("grain", 256, paintGrain),
     weave: tex("weave", 256, paintWeave),
+    brushed: tex("brushed", 256, paintBrushed),
     cache: new Map(),
     textures,
   };
@@ -1243,6 +1262,7 @@ export function buildRoomScene(layout: RoomLayout, style: Style | "Any", anisotr
   const wallMat = new THREE.MeshStandardMaterial({ color: C.plaster, map: plasterTex, roughness: 0.92 });
   const trimMat = new THREE.MeshStandardMaterial({ color: C.trim, roughness: 0.5 });
   const revealMat = new THREE.MeshStandardMaterial({ color: "#E6DFD2", map: plasterTex, roughness: 0.92 });
+  const gapMat = new THREE.MeshStandardMaterial({ color: "#2B2520", roughness: 1 });
   const walls = new WallBuilder();
   const cutsBy = new Map<string, Cut[]>();
   for (const o of layout.openings) {
@@ -1269,7 +1289,10 @@ export function buildRoomScene(layout: RoomLayout, style: Style | "Any", anisotr
         const len = Math.hypot(p1.x - p0.x, p1.y - p0.y);
         const mid = { x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2 };
         const nk = { x: (normals[k]!.x + normals[k + 1]!.x) / 2, y: (normals[k]!.y + normals[k + 1]!.y) / 2 };
-        const bb = box(plan, len + 0.6, 4.5, 0.75, trimMat, mid.x + nk.x * 0.375, 2.25, mid.y + nk.y * 0.375);
+        const gap = box(plan, len + 0.6, 0.5, 0.2, gapMat, mid.x + nk.x * 0.1, 0.25, mid.y + nk.y * 0.1);
+        gap.rotation.y = -Math.atan2(s.orient * (p1.y - p0.y), s.orient * (p1.x - p0.x));
+        gap.castShadow = false;
+        const bb = box(plan, len + 0.6, 4.0, 0.75, trimMat, mid.x + nk.x * 0.375, 2.5, mid.y + nk.y * 0.375);
         bb.rotation.y = -Math.atan2(s.orient * (p1.y - p0.y), s.orient * (p1.x - p0.x));
         u += len;
       }
@@ -1393,16 +1416,78 @@ export function buildRoomScene(layout: RoomLayout, style: Style | "Any", anisotr
       const world = built.group.localToWorld(l.at.clone());
       const light = new THREE.PointLight(C.lamp2700, 0, 9, 2);
       light.position.copy(world);
+      if (lamps.length < 2 && l.power >= 0.45) {
+        light.castShadow = true;
+        light.shadow.mapSize.set(512, 512);
+        light.shadow.bias = -0.001;
+        light.shadow.radius = 5;
+      }
       scene.add(light);
       lamps.push({ light, power: l.power });
     }
   }
   plan.updateMatrixWorld(true);
 
+  /* ── Framed wall art: warm abstract prints on the longest open stretch of wall ── */
+  {
+    const frameMat = wood(kit, "#4B3528", 0.5);
+    const matMat = matte(kit, "#F1ECE2", 0.9);
+    const prints = [
+      (g: CanvasRenderingContext2D, z: number) => {
+        g.fillStyle = "#E9DCC6";
+        g.fillRect(0, 0, z, z);
+        g.fillStyle = "#D95D39";
+        g.beginPath();
+        g.arc(z * 0.5, z * 0.46, z * 0.22, 0, Math.PI * 2);
+        g.fill();
+        g.fillStyle = "#3A3128";
+        g.fillRect(z * 0.18, z * 0.78, z * 0.64, z * 0.025);
+      },
+      (g: CanvasRenderingContext2D, z: number) => {
+        g.fillStyle = "#D8CDB9";
+        g.fillRect(0, 0, z, z);
+        g.fillStyle = "#6F7A5C";
+        g.fillRect(z * 0.2, z * 0.2, z * 0.34, z * 0.6);
+        g.fillStyle = "#B08A4E";
+        g.fillRect(z * 0.5, z * 0.34, z * 0.3, z * 0.46);
+      },
+    ];
+    const candidates = segs
+      .filter((s) => !s.curved && !layout.openings.some((o) => o.wall === s.id) && s.length > 60)
+      .sort((a, b) => b.length - a.length);
+    let hung = 0;
+    for (const s of candidates) {
+      for (const f of [0.3, 0.7]) {
+        if (hung >= 2) break;
+        const u = s.length * f;
+        const at = framePoint(s, u, 8);
+        const blocked = layout.placed.some((p) => p.item.mount !== "underlay" && pointInBox(at, p.box, 4));
+        if (blocked) continue;
+        const wArt = 18;
+        const hArt = 24;
+        const grp = new THREE.Group();
+        const c = framePoint(s, u, 0.9);
+        grp.position.set(c.x, 62, c.y);
+        grp.rotation.y = -frameAngle(s);
+        box(grp, wArt + 2.4, hArt + 2.4, 1.2, frameMat, 0, 0, 0);
+        box(grp, wArt, hArt, 0.3, matMat, 0, 0, 0.7);
+        const art = tex(`art${hung}`, 256, (g, z) => prints[hung % prints.length]!(g, z));
+        art.wrapS = art.wrapT = THREE.ClampToEdgeWrapping;
+        const face = new THREE.Mesh(new THREE.PlaneGeometry(wArt - 4, hArt - 4), new THREE.MeshStandardMaterial({ map: art, roughness: 0.85 }));
+        face.position.z = 0.88;
+        face.receiveShadow = true;
+        grp.add(face);
+        plan.add(grp);
+        hung++;
+      }
+      if (hung >= 2) break;
+    }
+  }
+
   /* ── Lights ── */
   const cx = bounds.x + bounds.w / 2;
   const cy = bounds.y + bounds.h / 2;
-  const hemi = new THREE.HemisphereLight("#F6EBDA", "#B39E80", 1);
+  const hemi = new THREE.HemisphereLight("#FFF5E4", "#2B2520", 1);
   scene.add(hemi);
   const fill = new THREE.PointLight("#FFC48A", 0, 12, 2);
   fill.position.set(cx * IN, (CEILING - 14) * IN, cy * IN);
@@ -1443,14 +1528,14 @@ export function buildRoomScene(layout: RoomLayout, style: Style | "Any", anisotr
   const DAY = {
     bg: new THREE.Color("#F5F2EB"),
     sky: new THREE.Color("#FFF6E6"),
-    hemiSky: new THREE.Color("#F6EBDA"),
-    hemiGround: new THREE.Color("#B39E80"),
+    hemiSky: new THREE.Color("#FFF5E4"),
+    hemiGround: new THREE.Color("#6B5A48"),
   };
   const NIGHT = {
     bg: new THREE.Color("#141311"),
     sky: new THREE.Color("#2E2620"),
     hemiSky: new THREE.Color("#4A3A2C"),
-    hemiGround: new THREE.Color("#1C1714"),
+    hemiGround: new THREE.Color("#2B2520"),
   };
   const lampTotal = lamps.reduce((s, l) => s + l.power, 0);
   const bg = new THREE.Color();
@@ -1534,8 +1619,18 @@ export function buildRoomScene(layout: RoomLayout, style: Style | "Any", anisotr
     sun.shadow.map?.dispose();
   };
 
+  const anchors = new Map<string, THREE.Vector3>();
+  for (const p of layout.placed) {
+    const group = pickables.find((o) => o.userData.itemId === p.item.id);
+    if (!group) continue;
+    const bb = new THREE.Box3().setFromObject(group);
+    const c = bb.getCenter(new THREE.Vector3());
+    anchors.set(p.item.id, new THREE.Vector3(c.x, p.item.category === "rug" ? bb.max.y + 0.05 : bb.min.y + (bb.max.y - bb.min.y) * 0.72, c.z));
+  }
+
   return {
     scene,
+    anchors,
     start: { x: start.x, y: start.y, yaw },
     canStand,
     pickables,

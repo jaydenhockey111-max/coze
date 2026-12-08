@@ -68,8 +68,8 @@ export function Hero() {
             transition={{ duration: 0.9, ease: EASE, delay: 0.9 }}
           >
             <p className="max-w-[46ch] text-[16px] leading-[1.65] text-muted">
-              Six rooms, photographed as they are lived in, with every lamp, chair and stoneware cup tagged.
-              Hover or tap a terracotta pin to see what it is and what it&rsquo;s made of, then add it to your own room.
+              Six rooms to inspire your own. Hover or tap a terracotta pin to see a curated piece or close match,
+              then save it to My Room.
             </p>
             <a
               href="#rooms"

@@ -70,7 +70,7 @@ export function ReceiptDrawer() {
       blueprintItems.push({
         ...product,
         imageUrl: photoMatch?.imageUrl ?? (lookbook ? photoUrl(lookbook.setup.photo, 1200) : item.image),
-        pin: !photoMatch && lookbook ? { x: lookbook.product.x, y: lookbook.product.y } : undefined,
+        pin: photoMatch ? undefined : lookbook?.product.pin,
       });
       const styles = catalog?.styles ?? (lookbook ? [lookbook.setup.mood] : []);
       for (const style of styles) styleCounts.set(style, (styleCounts.get(style) ?? 0) + 1);

@@ -69,7 +69,7 @@ export function resolveRoomItem(id: string): RoomItem | null {
       name: c.name,
       price: c.price,
       href: c.affiliateUrl,
-      shopLabel: `Shop at ${c.brand}`,
+      shopLabel: "Search Amazon",
       note: c.materialNote,
       image: catalogPhoto(c),
       source: "Room Architect",

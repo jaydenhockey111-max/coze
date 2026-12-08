@@ -114,7 +114,7 @@ export function RoomCheckoutChecklist({ items, checked, total, onToggle }: Props
                 }
                 className="grid min-h-11 shrink-0 place-items-center rounded-full border border-line px-3 text-[12px] font-semibold hover:border-ink"
               >
-                {linkLabel ? linkLabel.replace(/^(Similar pick at|Search) /, "") : "Amazon"} ↗
+                {linkLabel ? linkLabel.replace(/^Similar pick at /, "") : "Search Amazon"} ↗
               </a>
             </li>
           );

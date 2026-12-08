@@ -89,7 +89,8 @@ export function HotspotCanvas({ setup, hotspots, priority, sizes, className = ""
   const pinRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const figureRef = useRef<HTMLElement>(null);
   const { active, close } = hotspots;
-  const activeProduct = setup.products.find((p) => p.id === active) ?? null;
+  const activeProduct = setup.products.find((p) => p.id === active && p.pin) ?? null;
+  const activePin = activeProduct?.pin;
   const [loaded, setLoaded] = useState(false);
   const imgRef = useRef<HTMLImageElement>(null);
 
@@ -143,7 +144,7 @@ export function HotspotCanvas({ setup, hotspots, priority, sizes, className = ""
         animate={loaded ? { scale: active ? 1.025 : 1, opacity: 1 } : undefined}
         transition={{ duration: 1.4, ease: [0.22, 1, 0.36, 1] }}
         className="photo-warmth absolute inset-0 h-full w-full object-cover"
-        style={{ transformOrigin: activeProduct ? `${activeProduct.x}% ${activeProduct.y}%` : "50% 50%" }}
+        style={{ transformOrigin: activePin ? `${activePin.x}% ${activePin.y}%` : "50% 50%" }}
       />
 
       <div aria-hidden className="photo-tint pointer-events-none absolute inset-0" />
@@ -156,24 +157,27 @@ export function HotspotCanvas({ setup, hotspots, priority, sizes, className = ""
         animate={{ opacity: activeProduct ? 1 : 0 }}
         transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
         style={{
-          background: activeProduct
-            ? `radial-gradient(circle at ${activeProduct.x}% ${activeProduct.y}%, transparent 0, transparent 64px, rgba(20,19,17,0.5) 190px)`
+          background: activePin
+            ? `radial-gradient(circle at ${activePin.x}% ${activePin.y}%, transparent 0, transparent 64px, rgba(20,19,17,0.5) 190px)`
             : undefined,
         }}
       />
 
-      {setup.products.map((product, i) => (
-        <Pin
-          key={product.id}
-          product={product}
-          index={i}
-          hotspots={hotspots}
-          revealed={loaded}
-          ref={(el) => {
-            pinRefs.current[product.id] = el;
-          }}
-        />
-      ))}
+      {setup.products.map((product, i) =>
+        product.pin ? (
+          <Pin
+            key={product.id}
+            product={product}
+            position={product.pin}
+            index={i}
+            hotspots={hotspots}
+            revealed={loaded}
+            ref={(el) => {
+              pinRefs.current[product.id] = el;
+            }}
+          />
+        ) : null,
+      )}
 
       <SpecCardPortal
         product={activeProduct}
@@ -189,13 +193,14 @@ export function HotspotCanvas({ setup, hotspots, priority, sizes, className = ""
    ────────────────────────────────────────────────────────────── */
 interface PinProps {
   product: Product;
+  position: NonNullable<Product["pin"]>;
   index: number;
   hotspots: Hotspots;
   revealed: boolean;
   ref: (el: HTMLButtonElement | null) => void;
 }
 
-function Pin({ product, index, hotspots, revealed, ref }: PinProps) {
+function Pin({ product, position, index, hotspots, revealed, ref }: PinProps) {
   const { active, hoverOpen, hoverClose, toggle } = hotspots;
   const { isSaved } = useRoom();
   const isActive = active === product.id;
@@ -216,7 +221,7 @@ function Pin({ product, index, hotspots, revealed, ref }: PinProps) {
       animate={revealed ? { scale: 1, opacity: 1 } : undefined}
       transition={{ type: "spring", stiffness: 420, damping: 18, delay: 0.5 + index * 0.08 }}
       className="absolute z-20 -ml-[22px] -mt-[22px] grid size-11 cursor-pointer place-items-center rounded-full focus-visible:outline-offset-0"
-      style={{ left: `${product.x}%`, top: `${product.y}%` }}
+      style={{ left: `${position.x}%`, top: `${position.y}%` }}
     >
       {!isActive && <span aria-hidden className="pin-ring absolute inset-[13px] rounded-full bg-accent" />}
       <motion.span
