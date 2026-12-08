@@ -7,7 +7,9 @@ import * as THREE from "three";
 import type { CatalogCategory, Style } from "@/data/catalog";
 import { money } from "@/lib/format";
 import { CEILING, EYE, IN, buildRoomScene, type LightMode } from "@/lib/room3d";
+import { dimensionsOf } from "@/lib/roomItems";
 import { framePoint, type Pt, type RoomLayout } from "@/lib/roomEngine";
+import { MountChip } from "./MountChip";
 import { useRoom } from "./RoomProvider";
 
 /**
@@ -31,6 +33,13 @@ const SPRING = { type: "spring", stiffness: 440, damping: 30 } as const;
 const WALK = 54;
 const TURN = 1.9;
 const PITCH_LIMIT = 1.35;
+
+/** What a piece the person already owns is called. */
+const OWNED_LABEL_BY_CATEGORY: Partial<Record<CatalogCategory, string>> = {
+  bed_sofa: "bed",
+  desk: "desk",
+  seating: "chair",
+};
 
 const CATEGORY_LABEL: Record<CatalogCategory, string> = {
   desk: "Desk",
@@ -92,6 +101,8 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
   const [moved, setMoved] = useState(false);
   const [hoverId, setHoverId] = useState<string | null>(null);
   const [preset, setPreset] = useState<PresetKey | null>(null);
+  /** The gazed-at piece the person closed, so looking at it again does not reopen its card. */
+  const [dismissedLook, setDismissedLook] = useState<string | null>(null);
 
   const hostRef = useRef<HTMLDivElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
@@ -113,13 +124,27 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
   onExitRef.current = onExit;
 
   const placedIndex = new Map(layout.placed.map((p, i) => [p.item.id, i]));
-  const shownId = pinnedId ?? hoverId ?? lookId;
+  // Touch screens never open a card from the crosshair: a card there would pop up mid-drag.
+  const gazeId = coarse || lookId === dismissedLook ? null : lookId;
+  const shownId = pinnedId ?? hoverId ?? gazeId;
   const shown = shownId ? layout.placed.find((p) => p.item.id === shownId) : undefined;
   const shownIndex = shownId ? (placedIndex.get(shownId) ?? 0) : 0;
 
   useEffect(() => {
     modeTarget.current = mode === "night" ? 1 : 0;
   }, [mode]);
+
+  useEffect(() => {
+    if (lookId !== dismissedLook) setDismissedLook(null);
+  }, [lookId, dismissedLook]);
+
+  const closeCard = () => {
+    window.clearTimeout(hoverTimer.current);
+    hoverRef.current = null;
+    setHoverId(null);
+    setPinnedId(null);
+    setDismissedLook(lookId);
+  };
 
   // Coarse pointers get the thumbstick; fine pointers get key hints and pointer lock.
   useEffect(() => {
@@ -154,7 +179,7 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     const canvas = renderer.domElement;
@@ -597,7 +622,7 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
                 }}
                 type="button"
                 data-first-person-pin={p.item.id}
-                aria-label={`${p.item.brand} ${p.item.name}, ${money(p.item.price)}`}
+                aria-label={p.owned ? `Your ${OWNED_LABEL_BY_CATEGORY[p.item.category] ?? "piece"}, already owned` : `${p.item.brand} ${p.item.name}, ${money(p.item.price)}`}
                 aria-expanded={pinnedId === p.item.id}
                 onClick={() => setPinnedId((cur) => (cur === p.item.id ? null : p.item.id))}
                 onPointerEnter={() => showHover(p.item.id)}
@@ -614,8 +639,10 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
                   <span aria-hidden className="grid size-[9px] shrink-0 place-items-center rounded-full bg-accent text-[7px] text-paper">
                     {saved ? "✓" : ""}
                   </span>
-                  <span className="max-w-[15ch] truncate font-sans text-[11px] font-medium max-sm:hidden">{p.item.name}</span>
-                  <span className="tabular-nums">{money(p.item.price)}</span>
+                  <span className="max-w-[15ch] truncate font-sans text-[11px] font-medium max-sm:hidden">
+                    {p.owned ? `Your ${OWNED_LABEL_BY_CATEGORY[p.item.category] ?? "piece"}` : p.item.name}
+                  </span>
+                  <span className="tabular-nums">{p.owned ? "$0" : money(p.item.price)}</span>
                 </span>
                 <span aria-hidden className="h-3 w-px bg-receipt-ink" />
                 <span aria-hidden className="size-[7px] rounded-full bg-accent ring-2 ring-paper" />
@@ -705,7 +732,8 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
       </div>
 
       {/* Editorial product preview: the piece you hover, tap or look at. */}
-      <div className="pointer-events-none absolute inset-x-0 top-[112px] flex justify-center px-3 sm:top-auto sm:bottom-[76px]">
+      {/* On a phone it docks as a compact bottom sheet, so the canvas above it stays free to drag. */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center sm:bottom-[76px] sm:px-3">
         <AnimatePresence mode="wait">
           {shown && (
             <motion.div
@@ -717,48 +745,66 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
               transition={SPRING}
               onPointerEnter={() => window.clearTimeout(hoverTimer.current)}
               onPointerLeave={hideHoverSoon}
-              className="pointer-events-auto relative flex w-full max-w-[460px] gap-3.5 rounded-[4px] border border-glass-edge bg-glass p-3 shadow-[var(--shadow-lift)] backdrop-blur-xl sm:gap-4 sm:p-4"
+              data-first-person-sheet
+              className="pointer-events-auto relative flex w-full max-w-[460px] gap-3 rounded-t-[14px] border border-b-0 border-glass-edge bg-glass p-3 pb-[max(12px,env(safe-area-inset-bottom))] shadow-[var(--shadow-lift)] backdrop-blur-xl sm:gap-4 sm:rounded-[4px] sm:border-b sm:p-4"
             >
-              <div className="relative size-[84px] shrink-0 overflow-hidden rounded-[2px] border border-line bg-surface sm:size-[132px]">
+              <div className="relative size-[64px] shrink-0 overflow-hidden rounded-[2px] border border-line bg-surface sm:size-[132px]">
+                {shown.owned ? (
+                  <span aria-hidden className="grid size-full place-items-center border border-dashed border-ink font-serif text-[18px] italic sm:text-[26px]">
+                    {OWNED_LABEL_BY_CATEGORY[shown.item.category] ?? "own"}
+                  </span>
+                ) : (
+                  <>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={shown.item.imageUrl}
-                  alt={`${shown.item.brand} ${shown.item.name}`}
-                  width={264}
-                  height={264}
-                  loading="eager"
-                  decoding="async"
-                  referrerPolicy="no-referrer"
-                  data-first-person-photo
-                  className="size-full object-cover"
-                />
+                  <img
+                    src={shown.item.imageUrl}
+                    alt={`${shown.item.brand} ${shown.item.name}`}
+                    width={264}
+                    height={264}
+                    loading="eager"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    data-first-person-photo
+                    className="size-full object-cover"
+                  />
+                  </>
+                )}
                 <span aria-hidden className="photo-tint pointer-events-none absolute inset-0" />
               </div>
               <div className="flex min-w-0 flex-1 flex-col">
                 <div className="flex items-baseline justify-between gap-2 font-mono text-[10.5px] text-muted tabular-nums">
                   <span className="truncate">
-                    {String(shownIndex + 1).padStart(2, "0")} · {shown.item.brand} · {CATEGORY_LABEL[shown.item.category]}
+                    {String(shownIndex + 1).padStart(2, "0")} · {shown.owned ? "Already own" : shown.item.brand} · {CATEGORY_LABEL[shown.item.category]}
                   </span>
-                  {pinnedId === shown.item.id && (
-                    <button
-                      type="button"
-                      onClick={() => setPinnedId(null)}
-                      aria-label="Close product card"
-                      className="-mt-1 -mr-1 grid size-8 shrink-0 place-items-center text-[15px] text-muted hover:text-ink"
-                    >
-                      ×
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    data-close-card
+                    onClick={closeCard}
+                    aria-label="Close product card"
+                    className={`-mt-2.5 -mr-2 size-11 shrink-0 place-items-center text-[20px] text-ink sm:-mt-1 sm:-mr-1 sm:size-8 sm:text-[15px] sm:text-muted sm:hover:text-ink ${
+                      pinnedId === shown.item.id ? "grid" : "grid sm:hidden"
+                    }`}
+                  >
+                    ×
+                  </button>
                 </div>
-                <p className="mt-1 font-serif text-[clamp(1.35rem,4.2vw,1.85rem)] leading-[0.98] tracking-[-0.02em]">{shown.item.name}</p>
-                <p className="mt-1.5 font-mono text-[15px] tracking-[-0.02em] tabular-nums">
-                  {money(shown.item.price)}
-                  <span className="ml-2 text-[11px] text-muted">
-                    {shown.item.widthInches}″ × {shown.item.depthInches}″
-                  </span>
+                <p className="-mt-1 truncate font-serif text-[clamp(1.2rem,4.2vw,1.85rem)] leading-[1] tracking-[-0.02em] sm:mt-1 sm:whitespace-normal">
+                  {shown.owned ? `Your ${OWNED_LABEL_BY_CATEGORY[shown.item.category] ?? "piece"}` : shown.item.name}
+                </p>
+                <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[15px] tracking-[-0.02em] tabular-nums sm:mt-1.5">
+                  {shown.owned ? "$0" : money(shown.item.price)}
+                  <span className="text-[11px] tracking-normal text-muted">{dimensionsOf(shown.item)}</span>
+                  {shown.owned ? (
+                    <span className="inline-flex h-[18px] items-center rounded-full border border-ink px-2 text-[10.5px] leading-none tracking-normal">
+                      Already own
+                    </span>
+                  ) : (
+                    <MountChip item={shown.item} />
+                  )}
                 </p>
                 <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-[1.5] text-muted max-sm:hidden">{shown.item.materialNote}</p>
-                <div className="mt-auto flex flex-wrap gap-2 pt-2.5">
+                {!shown.owned && (
+                <div className="mt-auto flex gap-2 pt-2 sm:flex-wrap sm:pt-2.5">
                   <button
                     type="button"
                     onClick={() => room.toggleSaved(shown.item.id)}
@@ -776,9 +822,11 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
                     aria-label={`Search Amazon for ${shown.item.brand} ${shown.item.name}, opens in a new tab`}
                     className="grid h-11 shrink-0 place-items-center rounded-full border border-ink px-3.5 text-[12.5px] font-semibold transition-colors duration-200 hover:bg-ink hover:text-canvas"
                   >
-                    Search Amazon ↗
+                    <span className="sm:hidden">Shop ↗</span>
+                    <span className="max-sm:hidden">Search Amazon ↗</span>
                   </a>
                 </div>
+                )}
               </div>
             </motion.div>
           )}
@@ -790,7 +838,11 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
         <div
           role="group"
           aria-label="Camera viewpoints"
-          className="pointer-events-none absolute inset-x-0 bottom-[calc(max(20px,env(safe-area-inset-bottom))+128px)] flex justify-start overflow-x-auto px-4 sm:bottom-5 sm:justify-center sm:overflow-visible"
+          className={`pointer-events-none absolute inset-x-0 flex justify-start overflow-x-auto px-4 transition-[bottom] duration-300 sm:bottom-5 sm:justify-center sm:overflow-visible ${
+            shown
+              ? "max-sm:hidden sm:bottom-5"
+              : "bottom-[calc(max(20px,env(safe-area-inset-bottom))+128px)]"
+          }`}
         >
           <div className="pointer-events-auto flex gap-1.5 rounded-full border border-glass-edge bg-glass p-1 backdrop-blur-xl">
             {PRESETS.map((o) => {
@@ -825,11 +877,15 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
       {!failed &&
         (coarse ? (
           <>
-            <div className="absolute bottom-[max(20px,env(safe-area-inset-bottom))] left-5">
+            <div
+              className={`absolute left-5 transition-[bottom] duration-300 ${
+                shown ? "bottom-[calc(max(20px,env(safe-area-inset-bottom))+156px)]" : "bottom-[max(20px,env(safe-area-inset-bottom))]"
+              }`}
+            >
               <Thumbstick onChange={onStick} />
             </div>
             <AnimatePresence>
-              {!moved && (
+              {!moved && !shown && (
                 <motion.p
                   key="touch-hint"
                   initial={{ opacity: 0 }}
@@ -860,7 +916,7 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
         ))}
 
       <p className="sr-only" aria-live="polite">
-        {shown ? `${shown.item.brand} ${shown.item.name}, ${money(shown.item.price)}` : ""}
+        {shown ? (shown.owned ? `Your ${OWNED_LABEL_BY_CATEGORY[shown.item.category] ?? "piece"}, already owned` : `${shown.item.brand} ${shown.item.name}, ${money(shown.item.price)}`) : ""}
       </p>
     </motion.div>,
     document.body,

@@ -91,3 +91,25 @@ export function resolveRoomItem(id: string): RoomItem | null {
 export const isRoomItemId = (id: string) => id in CATALOG_INDEX || id in PRODUCT_INDEX;
 
 export const priceOf = (id: string) => resolveRoomItem(id)?.price ?? 0;
+
+/* ───────────────────────────── Mount badges ───────────────────────────── */
+
+export type MountBadge = "Freestanding" | "Clamp" | "No-Drill";
+
+/** Desk lights that grip a desk edge or a monitor top. */
+const CLAMPS = /screenbar|key-light/;
+
+/**
+ * How a piece goes into a room, in one word a renter can act on:
+ * rugs and mats need nothing fixed down, desk lights clamp on, and everything else
+ * stands on its own feet.
+ */
+export function mountBadge(item: CatalogItem): MountBadge {
+  if (item.mount === "underlay") return "No-Drill";
+  if (item.mount === "surface" && CLAMPS.test(item.id)) return "Clamp";
+  return "Freestanding";
+}
+
+/** `47″ × 31″`, the footprint as drawn on the plan. */
+export const dimensionsOf = (item: Pick<CatalogItem, "widthInches" | "depthInches">) =>
+  `${item.widthInches}″ × ${item.depthInches}″`;

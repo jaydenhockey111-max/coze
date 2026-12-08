@@ -1,12 +1,28 @@
 "use client";
 
 import { motion } from "framer-motion";
+import type { MouseEvent } from "react";
 import { FEATURED_ID, SETUPS, setupTotal } from "@/data/setups";
 import { money } from "@/lib/format";
 import { HotspotCanvas, useHotspots } from "./HotspotCanvas";
 import { ProductList } from "./ProductList";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
+
+/** Jumps to the guided setup bar and puts the cursor in the budget field. */
+function startPlanning(e: MouseEvent<HTMLAnchorElement>) {
+  const bar = document.getElementById("plan");
+  if (!bar) return;
+  e.preventDefault();
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  bar.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+  window.history.replaceState(null, "", "#plan");
+  window.setTimeout(() => {
+    const input = document.getElementById("plan-budget") as HTMLInputElement | null;
+    input?.focus({ preventScroll: true });
+    input?.select();
+  }, reduce ? 0 : 650);
+}
 
 export function Hero() {
   const setup = SETUPS.find((s) => s.id === FEATURED_ID) ?? SETUPS[0]!;
@@ -62,21 +78,35 @@ export function Hero() {
           </div>
 
           <motion.div
-            className="mt-10 grid gap-6 sm:grid-cols-[1fr_auto] sm:items-end"
+            className="mt-10 flex flex-col gap-6"
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.9, ease: EASE, delay: 0.9 }}
           >
             <p className="max-w-[46ch] text-[16px] leading-[1.65] text-muted">
-              Six rooms to inspire your own. Hover or tap a terracotta pin to see a curated piece or close match,
-              then save it to My Room.
+              Tell us your budget and what you already own, and we will draw a furnished plan to fit your room.
+              Or start from six rooms worth copying: tap a terracotta pin, then save the piece to My Room.
             </p>
-            <a
-              href="#rooms"
-              className="inline-flex h-12 items-center justify-center rounded-full border border-ink px-6 text-[14px] font-semibold transition-colors duration-200 hover:bg-ink hover:text-canvas"
-            >
-              Browse the six rooms
-            </a>
+            <div className="flex flex-wrap items-center gap-3">
+              <a
+                href="#plan"
+                data-cta-plan
+                onClick={startPlanning}
+                className="inline-flex h-12 items-center justify-center gap-2 rounded-full bg-ink px-7 text-[14px] font-semibold text-canvas transition-transform duration-200 hover:-translate-y-px"
+              >
+                Plan My Room
+                <span aria-hidden className="text-[16px] leading-none">
+                  →
+                </span>
+              </a>
+              <a
+                href="#rooms"
+                data-cta-browse
+                className="inline-flex h-12 items-center justify-center rounded-full border border-ink px-6 text-[14px] font-semibold transition-colors duration-200 hover:bg-ink hover:text-canvas"
+              >
+                Browse the 6 Rooms
+              </a>
+            </div>
           </motion.div>
 
           <motion.nav

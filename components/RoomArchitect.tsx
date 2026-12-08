@@ -16,7 +16,7 @@ import { CATALOG_INDEX, STYLES, type CatalogCategory, type CatalogItem, type Sty
 import type { Swap } from "@/lib/budgetOptimizer";
 import { money } from "@/lib/format";
 import { BLUEPRINT_KEYS, decodeBlueprint, encodeBlueprint } from "@/lib/roomBlueprint";
-import { catalogPhoto } from "@/lib/roomItems";
+import { catalogPhoto, dimensionsOf } from "@/lib/roomItems";
 import {
   DOOR_WIDTH,
   ROOM_PRESETS,
@@ -27,9 +27,14 @@ import {
   generateRoom,
   isValidShape,
   nextSeed,
+  OWNED_KEYS,
+  OWNED_LABEL,
+  leanestEssentials,
+  planStatus,
   pointSegmentDistance,
   segmentsOf,
   type Opening,
+  type OwnedKey,
   type PlacedItem,
   type Pt,
   type RoomPreset,
@@ -37,6 +42,7 @@ import {
   type Vertex,
 } from "@/lib/roomEngine";
 import { BudgetOptimizer } from "./BudgetOptimizer";
+import { MountChip } from "./MountChip";
 import { Photo } from "./Photo";
 import { useRoom } from "./RoomProvider";
 
@@ -78,12 +84,13 @@ const FIXTURE_GAP = 6;
 /** How deep the daylight beam reaches into the room. */
 const DAYLIGHT_DEPTH = 84;
 
-const BUDGET_OPTIONS = [
-  { value: 600, label: "$600" },
-  { value: 1800, label: "$1,800" },
-  { value: 4000, label: "$4,000" },
-  { value: 10000, label: "$10,000" },
-] as const;
+/** The guided bar opens at $1,200: enough for a real bed, desk and chair with room to spare. */
+const DEFAULT_BUDGET = 1200;
+const MIN_BUDGET = 100;
+const MAX_BUDGET = 50000;
+const QUICK_BUDGETS = [800, 1200, 1800] as const;
+const ADVANCED_BUDGETS = [4000, 10000] as const;
+const clampBudget = (n: number) => Math.min(MAX_BUDGET, Math.max(MIN_BUDGET, Math.round(n)));
 
 const CATEGORY_LABEL: Record<CatalogCategory, string> = {
   desk: "Desk",
@@ -96,6 +103,8 @@ const CATEGORY_LABEL: Record<CatalogCategory, string> = {
 };
 
 const DEFAULT_PRESET = ROOM_PRESETS[0]!;
+
+const CATEGORY_OF: Record<OwnedKey, CatalogCategory> = { bed: "bed_sofa", desk: "desk", chair: "seating" };
 
 /* ───────────────────────────── Geometry ───────────────────────────── */
 
@@ -230,16 +239,18 @@ function Chips<T extends string | number>({
   options,
   value,
   onChange,
+  hideLabel,
 }: {
   group: string;
   label: string;
   options: readonly { value: T; label: string }[];
   value: T;
   onChange: (v: T) => void;
+  hideLabel?: boolean;
 }) {
   return (
     <div>
-      <p className="mb-2.5 text-[12.5px] text-muted">{label}</p>
+      {!hideLabel && <p className="mb-2.5 text-[12.5px] text-muted">{label}</p>}
       <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-1">
         {options.map((o) => {
           const active = o.value === value;
@@ -437,7 +448,10 @@ export function RoomArchitect() {
   const [door, setDoor] = useState<Fixture>(DEFAULT_PRESET.door);
   const [win, setWin] = useState<Fixture>(DEFAULT_PRESET.window);
   const [style, setStyle] = useState<Style | "Any">("Any");
-  const [budget, setBudget] = useState<number>(1800);
+  const [budget, setBudget] = useState<number>(DEFAULT_BUDGET);
+  const [budgetText, setBudgetText] = useState(String(DEFAULT_BUDGET));
+  const [owned, setOwned] = useState<OwnedKey[]>([]);
+  const [advanced, setAdvanced] = useState(false);
   const [seed, setSeed] = useState(0);
   const [hover, setHover] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -515,10 +529,11 @@ export function RoomArchitect() {
         openings: [openings.door, openings.window],
         style,
         budget,
+        owned,
         seed,
         exactIds: pinned ?? undefined,
       }),
-    [vertices, openings, style, budget, seed, pinned],
+    [vertices, openings, style, budget, owned, seed, pinned],
   );
 
   const activePreset = ROOM_PRESETS.find((p) => sameShape(p.vertices, vertices))?.key ?? "custom";
@@ -551,13 +566,18 @@ export function RoomArchitect() {
     const d = fixture(bp.door, DEFAULT_PRESET.door);
     const wn = fixture(bp.win, DEFAULT_PRESET.window);
     const st = bp.style ?? "Any";
-    const budgetOpt = BUDGET_OPTIONS.find((o) => o.value >= (bp.budget ?? 1800)) ?? BUDGET_OPTIONS[BUDGET_OPTIONS.length - 1]!;
+    const linkBudget = clampBudget(bp.budget ?? DEFAULT_BUDGET);
+    const linkOwned = bp.owned ?? [];
     const sd = bp.seed ?? 0;
     setVertices(verts);
     setDoor(d);
     setWin(wn);
     setStyle(st);
-    setBudget(budgetOpt.value);
+    setBudget(linkBudget);
+    setBudgetText(String(linkBudget));
+    setOwned(linkOwned);
+    if (bp.vertices && (verts.length > 4 || verts.some((v) => v.curveBulge))) setAdvanced(true);
+    if (linkBudget > 1800) setAdvanced(true);
     setSeed(sd);
     if (bp.items) {
       // If the engine would pick the same pieces anyway, let it; otherwise place the list exactly.
@@ -568,10 +588,11 @@ export function RoomArchitect() {
         vertices: verts,
         openings: wO ? [dO, wO] : [dO],
         style: st,
-        budget: budgetOpt.value,
+        budget: linkBudget,
+        owned: linkOwned,
         seed: sd,
       });
-      const same = base.placed.map((p) => p.item.id).join(",") === bp.items.join(",");
+      const same = base.placed.filter((p) => !p.owned).map((p) => p.item.id).join(",") === bp.items.join(",");
       setPinned(same ? null : bp.items);
     }
     setFromLink(true);
@@ -582,7 +603,10 @@ export function RoomArchitect() {
     window.setTimeout(() => document.getElementById("architect")?.scrollIntoView({ behavior: "smooth" }), 400);
   }, []);
 
-  const placedIds = layout.placed.map((p) => p.item.id);
+  /** The pieces to buy. Anything already owned takes floor space but never reaches My Room or a link. */
+  const bought = layout.placed.filter((p) => !p.owned);
+  const placedIds = bought.map((p) => p.item.id);
+  const status = useMemo(() => planStatus(layout, money), [layout]);
 
   const roomLink = () => {
     const index = (wall: string) => Math.max(0, vertices.findIndex((v) => v.id === wall));
@@ -594,6 +618,7 @@ export function RoomArchitect() {
       budget,
       items: placedIds,
       seed,
+      owned,
     });
     return `${window.location.origin}${window.location.pathname}?${params.toString()}#architect`;
   };
@@ -620,7 +645,22 @@ export function RoomArchitect() {
     setPinned(null);
   };
   const changeBudget = (b: number) => {
-    setBudget(b);
+    const next = clampBudget(b);
+    setBudget(next);
+    setBudgetText(String(next));
+    setPinned(null);
+  };
+  const typeBudget = (raw: string) => {
+    const digits = raw.replace(/[^0-9]/g, "").slice(0, 5);
+    setBudgetText(digits);
+    // Wait for a believable figure, so typing "1200" never plans around "$1".
+    if (digits && Number(digits) >= 300) {
+      setBudget(clampBudget(Number(digits)));
+      setPinned(null);
+    }
+  };
+  const toggleOwned = (k: OwnedKey) => {
+    setOwned((cur) => (cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k]));
     setPinned(null);
   };
   const applySwaps = (swaps: Swap[]) => {
@@ -961,6 +1001,8 @@ export function RoomArchitect() {
   const skippedNotes = layout.skipped
     .filter((s, i, all) => all.findIndex((x) => x.category === s.category) === i)
     .filter((s) => !layout.placed.some((p) => p.item.category === s.category))
+    // Bed, desk and chair are reported by the status bar above the plan.
+    .filter((s) => !OWNED_KEYS.some((k) => CATEGORY_OF[k] === s.category))
     .map((s) => {
       const cat = CATEGORY_LABEL[s.category].toLowerCase();
       switch (s.reason) {
@@ -985,6 +1027,107 @@ export function RoomArchitect() {
       aria-labelledby="architect-title"
       className="relative mx-auto max-w-[1440px] scroll-mt-20 px-4 pb-28 sm:px-8 lg:pb-36"
     >
+      {/* Guided setup bar: budget, what you already own, then the plan below. */}
+      <div
+        id="plan"
+        data-plan-bar
+        role="group"
+        aria-label="Plan my room"
+        className="scroll-mt-20 border-t border-ink pt-6 pb-8 lg:pt-8"
+      >
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-x-10 gap-y-6 lg:grid-cols-12">
+          <div className="lg:col-span-3">
+            <p className="font-mono text-[12px] text-muted">Start here</p>
+            <p className="mt-2 font-serif text-[clamp(2.2rem,4vw,3.2rem)] leading-[0.92] tracking-[-0.035em]">
+              Plan <em className="italic">my room</em>
+            </p>
+          </div>
+
+          <div className="lg:col-span-5">
+            <label htmlFor="plan-budget" className="text-[12.5px] text-muted">
+              Budget cap
+            </label>
+            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-3">
+              <div className="flex h-12 w-[148px] items-center rounded-full border border-ink px-4 focus-within:border-accent">
+                <span aria-hidden className="font-mono text-[18px] text-muted">
+                  $
+                </span>
+                <input
+                  id="plan-budget"
+                  data-plan-budget
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  value={budgetText ? Number(budgetText).toLocaleString("en-US") : ""}
+                  onChange={(e) => typeBudget(e.target.value)}
+                  onBlur={() => changeBudget(Number(budgetText) || DEFAULT_BUDGET)}
+                  onKeyDown={(e) => e.key === "Enter" && changeBudget(Number(budgetText) || DEFAULT_BUDGET)}
+                  aria-describedby="plan-budget-hint"
+                  className="ml-1 w-full min-w-0 bg-transparent font-mono text-[20px] tracking-[-0.02em] tabular-nums outline-none"
+                />
+              </div>
+              <Chips
+                group="budget"
+                label="Quick picks"
+                hideLabel
+                options={[...QUICK_BUDGETS, ...(advanced ? ADVANCED_BUDGETS : [])].map((v) => ({ value: v, label: money(v) }))}
+                value={budget}
+                onChange={changeBudget}
+              />
+            </div>
+            <p id="plan-budget-hint" className="mt-3 font-mono text-[11.5px] leading-[1.6] text-muted tabular-nums">
+              A bed, desk and chair start at {money(leanestEssentials(style, owned))}. Taxes and shipping are not counted.
+            </p>
+          </div>
+
+          <div className="lg:col-span-4">
+            <p className="text-[12.5px] text-muted">Already own</p>
+            <div role="group" aria-label="Pieces you already own" className="mt-2 flex flex-wrap gap-1.5">
+              {OWNED_KEYS.map((k) => {
+                const on = owned.includes(k);
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    data-owned={k}
+                    aria-pressed={on}
+                    onClick={() => toggleOwned(k)}
+                    className={`h-11 rounded-full border px-4 text-[13px] font-medium whitespace-nowrap transition-colors duration-200 ${
+                      on ? "border-accent text-accent" : "border-line text-muted hover:border-ink hover:text-ink"
+                    }`}
+                  >
+                    {on ? "✓ " : ""}Already own {OWNED_LABEL[k]}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-3 max-w-[40ch] text-[12.5px] leading-[1.6] text-muted">
+              Owned pieces take real floor space at $0, and the plan is drawn around them.
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line pt-4">
+          <button
+            type="button"
+            data-plan-advanced
+            aria-pressed={advanced}
+            onClick={() => setAdvanced((a) => !a)}
+            className="flex h-11 items-center gap-2 text-[13px] font-medium text-muted transition-colors duration-200 hover:text-ink"
+          >
+            <span aria-hidden className="grid size-5 place-items-center rounded-full border border-current font-mono text-[12px] leading-none">
+              {advanced ? "−" : "+"}
+            </span>
+            Advanced
+          </button>
+          <p className="text-[12.5px] leading-[1.6] text-muted">
+            {advanced
+              ? "$4k+ budgets, curved walls and wall splitting are on."
+              : "Adds $4k+ budgets, curved walls and wall splitting."}
+          </p>
+        </div>
+      </div>
+
       <div className="grid grid-cols-[minmax(0,1fr)] gap-10 border-t border-line pt-10 lg:grid-cols-12 lg:gap-12 lg:pt-14">
         {/* Copy and controls */}
         <div className="flex flex-col lg:col-span-4 lg:pt-2">
@@ -1032,7 +1175,6 @@ export function RoomArchitect() {
               value={style}
               onChange={changeStyle}
             />
-            <Chips group="budget" label="Budget ceiling" options={BUDGET_OPTIONS} value={budget} onChange={changeBudget} />
           </div>
 
           <div className="mt-8 flex flex-wrap items-center gap-3">
@@ -1087,8 +1229,10 @@ export function RoomArchitect() {
             )}
           </div>
           <p className="mt-4 max-w-[44ch] text-[13px] leading-[1.65] text-muted">
-            Drag any corner in 6-inch steps. Tap the + beside a wall's length to split it for an alcove or a wing, and pull the
-            round handle on a wall to bend it into a curve. Slide the door or window along any straight wall.
+            Drag any corner in 6-inch steps and slide the door or window along any straight wall.
+            {advanced
+              ? " Tap the + beside a wall's length to split it for an alcove or a wing, and pull the round handle on a wall to bend it into a curve."
+              : " Turn on Advanced above to split walls and bend curves."}{" "}
             Keyboard: Tab to a handle and use the arrow keys; Delete removes a corner.
           </p>
         </div>
@@ -1107,6 +1251,22 @@ export function RoomArchitect() {
               <span className="tabular-nums">
                 {layout.placed.length} pieces · {money(layout.total)}
               </span>
+            </div>
+            <div
+              data-plan-status
+              data-tone={status.tone}
+              role="status"
+              aria-live="polite"
+              className={`border-b px-4 py-3 sm:px-5 ${status.tone === "warn" ? "border-accent" : "border-line"}`}
+            >
+              <p className="flex items-start gap-2.5 font-mono text-[12px] leading-[1.6] tabular-nums">
+                <span
+                  aria-hidden
+                  className={`mt-[7px] size-1.5 shrink-0 rounded-full ${status.tone === "warn" ? "bg-accent" : "bg-ink"}`}
+                />
+                <span>{status.text}</span>
+              </p>
+              {status.detail && <p className="mt-1.5 pl-4 text-[13px] leading-[1.55] text-accent">{status.detail}</p>}
             </div>
             <svg
               ref={svgRef}
@@ -1317,7 +1477,7 @@ export function RoomArchitect() {
               />
 
               {/* Split handles: a + beside each wall's length tag. */}
-              {canSplit &&
+              {canSplit && advanced &&
                 segments
                   .filter((s) => s.chord >= 24)
                   .map((s) => {
@@ -1361,6 +1521,7 @@ export function RoomArchitect() {
 
               {/* Bend handles: a round node on the middle of every wall. */}
               {segments.map((s, i) => {
+                if (!advanced && !s.curved) return null;
                 const key = `b:${s.id}`;
                 const on = drag === key;
                 const at = { x: s.mid.x - s.n.x * (T / 2), y: s.mid.y - s.n.y * (T / 2) };
@@ -1488,10 +1649,10 @@ export function RoomArchitect() {
           <dl className="mt-6 grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 font-mono text-[13px] tabular-nums">
             <dt className="text-muted">Total</dt>
             <dd className="text-right text-[18px]">{money(layout.total)}</dd>
-            <dt className="text-muted">Ceiling</dt>
+            <dt className="text-muted">Budget cap</dt>
             <dd className="text-right">{money(layout.budget)}</dd>
-            <dt className="text-muted">Left over</dt>
-            <dd className="text-right">{money(layout.remaining)}</dd>
+            <dt className="text-muted">{layout.overBy > 0 ? "Over by" : "Left over"}</dt>
+            <dd className={`text-right ${layout.overBy > 0 ? "text-accent" : ""}`}>{money(layout.overBy > 0 ? layout.overBy : layout.remaining)}</dd>
           </dl>
           {skippedNotes.length > 0 && (
             <ul className="mt-6 flex flex-col gap-1.5 border-t border-line pt-4 text-[13px] leading-[1.5] text-muted">
@@ -1559,9 +1720,10 @@ export function RoomArchitect() {
 
           <div className="mt-9 border-t border-line pt-6">
             <BudgetOptimizer
-              items={layout.placed.map((p) => p.item)}
+              items={bought.map((p) => p.item)}
+              cap={budget}
               options={{ style, sameFootprint: true }}
-              note={`Swaps pieces for cheaper ones in the same category${style === "Any" ? " and a shared style" : `, all ${style}`}, each inside its old footprint.`}
+              note={`Swaps pieces for cheaper ones in the same category${style === "Any" ? " and a shared style" : `, all ${style}`}, each inside its old footprint. A bed, desk or chair is only ever swapped, never dropped.`}
               onApply={applySwaps}
             />
           </div>
@@ -1570,6 +1732,7 @@ export function RoomArchitect() {
         <ol data-architect-list className="self-start border-t border-line lg:col-span-8">
           <AnimatePresence initial={false}>
             {layout.placed.map((p, i) => {
+              if (p.owned) return <OwnedRow key={p.item.id} p={p} index={i + 1} />;
               const isSaved = room.isSaved(p.item.id);
               return (
                 <motion.li
@@ -1607,10 +1770,10 @@ export function RoomArchitect() {
                       </span>
                       <span className="mt-0.5 block truncate font-mono text-[11.5px] text-muted tabular-nums">
                         {money(p.item.price)} · {CATEGORY_LABEL[p.item.category]}
-                        <span className="max-sm:hidden">
-                          {" "}
-                          · {p.item.widthInches}″ × {p.item.depthInches}″{p.onTopOf ? " · on top" : ""}
-                        </span>
+                      </span>
+                      <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11.5px] text-muted tabular-nums">
+                        <span data-item-dims>{dimensionsOf(p.item)}{p.onTopOf ? " · on top" : ""}</span>
+                        <MountChip item={p.item} />
                       </span>
                     </span>
                   </button>
@@ -1687,6 +1850,41 @@ function order(p: PlacedItem) {
   return 1;
 }
 
+/** A piece the person already owns: drawn on the plan at a stand-in size, never for sale. */
+function OwnedRow({ p, index }: { p: PlacedItem; index: number }) {
+  const label = OWNED_LABEL[(OWNED_KEYS.find((k) => CATEGORY_OF[k] === p.item.category) ?? "bed") as OwnedKey];
+  return (
+    <motion.li
+      layout
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, transition: { duration: 0.15 } }}
+      transition={SPRING}
+      data-owned-row={label.toLowerCase()}
+      className="relative flex items-center gap-3 border-b border-line py-3 sm:gap-4"
+    >
+      <span className="w-6 shrink-0 font-mono text-[12px] text-muted tabular-nums max-sm:hidden">{String(index).padStart(2, "0")}</span>
+      <span
+        aria-hidden
+        className="flex size-16 shrink-0 flex-col justify-between rounded-[3px] border border-dashed border-ink bg-surface p-1.5"
+      >
+        <span className="font-mono text-[9px] leading-none text-muted tabular-nums">No. {String(index).padStart(2, "0")}</span>
+        <span className="font-serif text-[15px] leading-[0.9] tracking-[-0.02em] italic">{label}</span>
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[14.5px] font-semibold">Your {label.toLowerCase()}</span>
+        <span className="mt-0.5 block truncate font-mono text-[11.5px] text-muted tabular-nums">$0 · already own</span>
+        <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11.5px] text-muted tabular-nums">
+          <span data-item-dims>{dimensionsOf(p.item)} stand-in</span>
+          <span className="inline-flex h-[18px] items-center rounded-full border border-ink px-2 text-[10.5px] leading-none text-ink">
+            Owned
+          </span>
+        </span>
+      </span>
+    </motion.li>
+  );
+}
+
 /* ───────────────────────────── Item card ───────────────────────────── */
 
 /** The spec card for a piece picked on the plan or in the list. Pinned to the viewport's lower right. */
@@ -1745,9 +1943,10 @@ function Inspector({
       <p className="mt-3 text-[13.5px] leading-[1.6] text-muted">{item.materialNote}</p>
       <div className="mt-3 flex items-baseline justify-between">
         <p className="font-mono text-[22px] font-medium tracking-tight tabular-nums">{money(item.price)}</p>
-        <p className="font-mono text-[11px] text-muted tabular-nums">
-          {item.widthInches}″ × {item.depthInches}″
-        </p>
+        <p className="font-mono text-[11px] text-muted tabular-nums">{dimensionsOf(item)}</p>
+      </div>
+      <div className="mt-2">
+        <MountChip item={item} />
       </div>
       <div className="mt-4 grid gap-2">
         <motion.button

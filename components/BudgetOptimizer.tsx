@@ -19,6 +19,7 @@ export function BudgetOptimizer({
   onApply,
   note,
   compact,
+  cap,
 }: {
   /** Catalog pieces that may be swapped. */
   items: CatalogItem[];
@@ -29,6 +30,8 @@ export function BudgetOptimizer({
   /** One line under the title saying what the swaps keep the same. */
   note?: string;
   compact?: boolean;
+  /** The person's budget cap. Adds a one-tap preset that aims for it. */
+  cap?: number;
 }) {
   const uid = useId();
   const before = fixed + items.reduce((s, i) => s + i.price, 0);
@@ -60,6 +63,7 @@ export function BudgetOptimizer({
   const presets = [
     { label: "−10%", value: Math.max(floor, Math.round(before * 0.9)) },
     { label: "−25%", value: Math.max(floor, Math.round(before * 0.75)) },
+    ...(cap !== undefined && cap < before ? [{ label: `Fit ${money(cap)}`, value: Math.max(floor, cap) }] : []),
     { label: "Leanest", value: floor },
   ].filter((p, i, all) => p.value < before && !all.slice(i + 1).some((q) => q.value === p.value));
   const n = result.swaps.length;

@@ -40,15 +40,29 @@ export function Header() {
           <a className="transition-colors duration-200 hover:text-ink" href="#colophon">How it works</a>
         </nav>
 
-        <div className="flex items-center gap-2 sm:gap-4">
+        <div className="flex items-center gap-1 sm:gap-4">
           <LightSwitch />
+          <a
+            href="#plan"
+            data-nav-plan
+            onClick={(e) => {
+              const bar = document.getElementById("plan");
+              if (!bar) return;
+              e.preventDefault();
+              bar.scrollIntoView({ behavior: "smooth", block: "start" });
+              window.history.replaceState(null, "", "#plan");
+            }}
+            className="flex h-11 items-center rounded-full border border-ink px-3.5 text-[13.5px] font-semibold transition-colors duration-200 hover:bg-ink hover:text-canvas"
+          >
+            Plan
+          </a>
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}
-            className="group flex h-11 items-center gap-2.5 rounded-full bg-ink pr-1.5 pl-4 text-[13.5px] font-semibold text-canvas transition-transform duration-200 hover:-translate-y-px"
+            className="group flex h-11 items-center gap-2 rounded-full bg-ink pr-1.5 pl-3.5 text-[13.5px] font-semibold text-canvas transition-transform duration-200 hover:-translate-y-px sm:gap-2.5 sm:pl-4"
             aria-label={`Open My Room receipt, ${saved.length} items, ${money(total)}`}
           >
-            <span className="hidden sm:inline">My Room</span>
+            <span className="whitespace-nowrap">My Room</span>
             <span className="font-mono text-[12px] font-normal opacity-70 max-sm:hidden">{money(total)}</span>
             <span className="relative grid size-8 place-items-center overflow-hidden rounded-full bg-accent font-mono text-[12px] text-[#F5F2EB]">
               <AnimatePresence mode="popLayout" initial={false}>
