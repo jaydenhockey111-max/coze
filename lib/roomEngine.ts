@@ -97,8 +97,15 @@ export interface RoomSpec {
   openings: Opening[];
   /** A catalog style, or "Any" to mix every style. */
   style: Style | "Any";
-  /** Hard ceiling in whole USD. The layout total never exceeds it. */
+  /**
+   * Budget cap in whole USD. The layout stays under it whenever a layout with
+   * a bed, desk and chair can. When even the leanest set cannot, the engine
+   * keeps the essentials anyway and reports the gap in `overBy`, instead of
+   * quietly dropping a bed to hit the number.
+   */
   budget: number;
+  /** Essentials the person already has. They take real floor space at $0. */
+  owned?: OwnedKey[];
   /** Variation seed. 0 (default) is the editor's pick. */
   seed?: number;
   /** Item ids to keep when shuffling. Each is used for its own category first. */
@@ -146,6 +153,36 @@ export interface PlacedItem {
   onTopOf?: string;
   /** Footprint plus the working clearance in front of it (chair space, drawer pull). */
   clearance: OBox;
+  /** A piece the person already owns: it takes floor space but costs $0 and is not for sale. */
+  owned?: boolean;
+}
+
+/** Pieces a person may already own. Each takes real floor space and adds no cost. */
+export type OwnedKey = "bed" | "desk" | "chair";
+
+export const OWNED_KEYS: readonly OwnedKey[] = ["bed", "desk", "chair"];
+
+export const OWNED_CATEGORY: Record<OwnedKey, CatalogCategory> = {
+  bed: "bed_sofa",
+  desk: "desk",
+  chair: "seating",
+};
+
+export const OWNED_LABEL: Record<OwnedKey, string> = { bed: "Bed", desk: "Desk", chair: "Chair" };
+
+/** Typical footprints stood in for the pieces a person owns, largest first choice first. */
+const OWNED_STAND_INS: Record<OwnedKey, string[]> = {
+  bed: ["bed_sofa-floyd-bed-queen", "bed_sofa-ikea-hemnes-daybed", "bed_sofa-ikea-utaker"],
+  desk: ["desk-ikea-trotten", "desk-ikea-lisabo"],
+  chair: ["seating-ikea-markus", "seating-ikea-teodores"],
+};
+
+export interface EssentialStatus {
+  key: OwnedKey;
+  label: string;
+  /** `kept` is a piece to buy, `owned` is one already in the room, `missing` could not be placed. */
+  state: "kept" | "owned" | "missing";
+  reason?: SkippedSlot["reason"];
 }
 
 export interface SkippedSlot {
@@ -169,8 +206,16 @@ export interface RoomLayout {
   lengthInches: number;
   openings: Opening[];
   placed: PlacedItem[];
+  /** Cost of the pieces to buy. Pieces already owned add nothing. */
   total: number;
+  /** Budget minus total. Negative when the essentials alone exceed the cap. */
   remaining: number;
+  /** Dollars the layout sits above the cap, 0 when it is within it. */
+  overBy: number;
+  /** Bed, desk and chair: bought, owned or missing. */
+  essentials: EssentialStatus[];
+  /** True when every essential is in the room and the total is within the cap. */
+  fits: boolean;
   skipped: SkippedSlot[];
   /** Areas kept clear: door swings and landings. Useful for drawing. */
   keepOut: OBox[];
@@ -529,7 +574,7 @@ const TUCK = 6;
 const SLOTS: { category: CatalogCategory; weight: number; required?: boolean }[] = [
   { category: "desk", weight: 0.22, required: true },
   { category: "seating", weight: 0.18, required: true },
-  { category: "bed_sofa", weight: 0.25 },
+  { category: "bed_sofa", weight: 0.25, required: true },
   { category: "storage", weight: 0.1 },
   { category: "rug", weight: 0.08 },
   { category: "lighting", weight: 0.06 },
@@ -891,7 +936,26 @@ export function generateRoom(spec: RoomSpec): RoomLayout {
     ? spec.exactIds.map((id) => CATALOG_INDEX[id]).filter((i): i is CatalogItem => Boolean(i))
     : null;
 
+  const ownedCats = new Map<CatalogCategory, OwnedKey>();
+  for (const k of new Set(spec.owned ?? [])) if (OWNED_KEYS.includes(k)) ownedCats.set(OWNED_CATEGORY[k], k);
+
   SLOTS.forEach((slot, idx) => {
+    const ownedKey = ownedCats.get(slot.category);
+    if (ownedKey) {
+      // Something the person already has: real floor space, no cost, no shopping row.
+      for (const id of OWNED_STAND_INS[ownedKey]) {
+        const item = CATALOG_INDEX[id];
+        if (!item || used.has(id)) continue;
+        const p = place(ctx, item);
+        if (p) {
+          ctx.placed.push({ ...p, owned: true });
+          used.add(id);
+          return;
+        }
+      }
+      skipped.push({ category: slot.category, reason: "space" });
+      return;
+    }
     if (exact) {
       const wanted = exact.filter((i) => i.category === slot.category && !used.has(i.id));
       if (wanted.length === 0) return;
@@ -923,7 +987,7 @@ export function generateRoom(spec: RoomSpec): RoomLayout {
     }
     const hasScreen = ctx.placed.some((p) => isScreen(p.item));
     const affordable = inCategory.filter((i) => i.price <= spendable && !(hasScreen && isScreen(i)));
-    if (affordable.length === 0) {
+    if (affordable.length === 0 && !slot.required) {
       skipped.push({ category: slot.category, reason: "budget" });
       return;
     }
@@ -949,10 +1013,36 @@ export function generateRoom(spec: RoomSpec): RoomLayout {
       }
       if (item.mount === "surface") failure = "no_surface";
     }
+    if (slot.required) {
+      // An essential is never dropped to hit a number: take the leanest piece that fits,
+      // even over the cap, and let `overBy` say so.
+      const rest = inCategory
+        .filter((i) => !order.includes(i))
+        .sort((a, b) => a.price - b.price || a.id.localeCompare(b.id));
+      const lean = [...order].sort((a, b) => a.price - b.price || a.id.localeCompare(b.id));
+      for (const item of [...lean, ...rest]) {
+        const p = place(ctx, item);
+        if (p) {
+          ctx.placed.push(p);
+          used.add(item.id);
+          remaining -= item.price;
+          return;
+        }
+      }
+    }
     skipped.push({ category: slot.category, reason: failure });
   });
 
-  const total = ctx.placed.reduce((s, p) => s + p.item.price, 0);
+  const bought = ctx.placed.filter((p) => !p.owned);
+  const total = bought.reduce((s, p) => s + p.item.price, 0);
+  const essentials: EssentialStatus[] = OWNED_KEYS.map((key) => {
+    const cat = OWNED_CATEGORY[key];
+    const here = ctx.placed.find((p) => p.item.category === cat);
+    if (here) return { key, label: OWNED_LABEL[key], state: here.owned ? "owned" : "kept" };
+    const why = skipped.find((x) => x.category === cat)?.reason;
+    return { key, label: OWNED_LABEL[key], state: "missing", ...(why ? { reason: why } : {}) };
+  });
+  const overBy = Math.max(0, total - budget);
   return {
     seed,
     style: spec.style,
@@ -968,6 +1058,9 @@ export function generateRoom(spec: RoomSpec): RoomLayout {
     placed: ctx.placed,
     total,
     remaining: budget - total,
+    overBy,
+    essentials,
+    fits: overBy === 0 && essentials.every((e) => e.state !== "missing"),
     skipped,
     keepOut: doors,
     warnings,
@@ -1016,3 +1109,52 @@ export function findWallClips(layout: RoomLayout): string[] {
 
 /** Comma-separated ids for `?room=` share links. */
 export const layoutIds = (layout: RoomLayout) => layout.placed.map((p) => p.item.id).join(",");
+
+
+/** The leanest bed, desk and chair in a style, ignoring fit. What the cap has to cover at minimum. */
+export function leanestEssentials(style: Style | "Any", owned: readonly OwnedKey[] = []) {
+  return OWNED_KEYS.filter((k) => !owned.includes(k)).reduce((sum, k) => {
+    const prices = CATALOG.filter((i) => i.category === OWNED_CATEGORY[k] && (style === "Any" || i.styles.includes(style))).map(
+      (i) => i.price,
+    );
+    return sum + (prices.length ? Math.min(...prices) : 0);
+  }, 0);
+}
+
+export interface PlanStatus {
+  tone: "ok" | "warn";
+  /** The one-line readout, such as `Bed kept • Desk kept • Chair owned • $285 left (excl. tax/shipping)`. */
+  text: string;
+  /** A plain sentence explaining a warning. Empty when the plan is fine. */
+  detail: string;
+}
+
+/**
+ * Says what the plan kept and what it costs, or why no layout satisfies both
+ * the floor and the budget. Used by the status bar so nothing is dropped quietly.
+ */
+export function planStatus(layout: RoomLayout, money: (n: number) => string): PlanStatus {
+  const parts = layout.essentials.map((e) => {
+    if (e.state === "kept") return `${e.label} kept`;
+    if (e.state === "owned") return `${e.label} owned, fits`;
+    return e.reason === "style" ? `No ${e.label.toLowerCase()} in this style` : `${e.label} doesn\u2019t fit`;
+  });
+  const missing = layout.essentials.filter((e) => e.state === "missing");
+  const money$ = layout.overBy > 0 ? `${money(layout.overBy)} over` : `${money(layout.remaining)} left`;
+  const text = `${parts.join(" \u2022 ")} \u2022 ${money$} (excl. tax/shipping)`;
+
+  const names = (list: EssentialStatus[]) => list.map((e) => e.label.toLowerCase()).join(" and ");
+  const details: string[] = [];
+  if (missing.length) {
+    const space = missing.filter((e) => e.reason !== "style");
+    const style = missing.filter((e) => e.reason === "style");
+    if (space.length) details.push(`No layout fits a ${names(space)} on this floorplan, whatever the budget. Try a larger room or mark it as owned.`);
+    if (style.length) details.push(`${layout.style} has no ${names(style)} in the catalog yet. Pick another style.`);
+  }
+  if (layout.overBy > 0) {
+    details.push(
+      `No layout keeps a bed, desk and chair inside ${money(layout.budget)}. The leanest set that fits comes to ${money(layout.total)}, ${money(layout.overBy)} over. Raise the cap or mark a piece as already owned.`,
+    );
+  }
+  return { tone: details.length ? "warn" : "ok", text, detail: details.join(" ") };
+}

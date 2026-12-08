@@ -18,7 +18,7 @@ export function LightSwitch() {
       aria-checked={night}
       aria-label={night ? "2700K After Hours lighting on. Switch to Morning Sunlit" : "Morning Sunlit lighting on. Switch to 2700K After Hours"}
       onClick={() => setLighting(night ? "morning" : "night")}
-      className="group flex items-center gap-3 rounded-full py-1 pr-1 pl-3"
+      className="group flex items-center gap-3 rounded-full py-1 pr-1 pl-0 sm:pl-3"
     >
       <span className="hidden min-w-[92px] text-right font-mono text-[11px] leading-tight text-muted sm:block">
         <motion.span key={lighting} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="block">

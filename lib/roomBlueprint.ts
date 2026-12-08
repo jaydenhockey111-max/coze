@@ -23,7 +23,7 @@
  */
 
 import { CATALOG_INDEX, STYLES, type Style } from "@/data/catalog";
-import { DOOR_WIDTH, WINDOW_WIDTH, isValidShape, rectangleVertices, type Vertex } from "@/lib/roomEngine";
+import { DOOR_WIDTH, OWNED_KEYS, WINDOW_WIDTH, isValidShape, rectangleVertices, type OwnedKey, type Vertex } from "@/lib/roomEngine";
 
 export interface BlueprintFixture {
   /** Index of the wall in `vertices`. */
@@ -40,9 +40,11 @@ export interface Blueprint {
   budget: number;
   items: string[];
   seed: number;
+  /** Essentials already owned, such as `bed`. */
+  owned: OwnedKey[];
 }
 
-export const BLUEPRINT_KEYS = ["w", "l", "shape", "door", "win", "style", "b", "items", "v"] as const;
+export const BLUEPRINT_KEYS = ["w", "l", "shape", "door", "win", "style", "b", "items", "v", "own"] as const;
 
 /** The drafting sheet's limits for legacy rectangle links, feet. */
 const RECT_MIN_FT = 6;
@@ -164,6 +166,7 @@ export function encodeBlueprint(b: Blueprint): URLSearchParams {
   p.set("b", String(b.budget));
   if (b.items.length) p.set("items", b.items.join(","));
   if (b.seed) p.set("v", String(b.seed));
+  if (b.owned.length) p.set("own", b.owned.join(","));
   return p;
 }
 
@@ -210,5 +213,10 @@ export function decodeBlueprint(search: string): Partial<Blueprint> | null {
   if (items.length) out.items = items;
   const v = num(p.get("v"));
   if (v !== null && v > 0) out.seed = Math.floor(v) >>> 0;
+  const own = (p.get("own") ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((k, i, all): k is OwnedKey => (OWNED_KEYS as readonly string[]).includes(k) && all.indexOf(k) === i);
+  if (own.length) out.owned = own;
   return out;
 }

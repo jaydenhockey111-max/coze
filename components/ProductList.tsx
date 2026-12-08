@@ -1,6 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
+import { ESTIMATE_PROVENANCE } from "@/data/catalog";
 import { shopLabel, type Setup } from "@/data/setups";
 import { money } from "@/lib/format";
 import type { Hotspots } from "./HotspotCanvas";
@@ -35,9 +36,9 @@ export function ProductList({ setup, hotspots, compact = false }: { setup: Setup
                 <span className="font-semibold">{product.brand}</span>{" "}
                 <span className="text-muted">{product.name}</span>
               </p>
-              {product.match === "similar" && (
-                <p className="mt-0.5 font-mono text-[11px] text-muted">Similar pick, not the exact piece</p>
-              )}
+              <p className="mt-1 font-mono text-[10.5px] text-muted">
+                {product.match === "similar" ? "Similar pick, not the exact piece" : ESTIMATE_PROVENANCE}
+              </p>
               {!product.pin && (
                 <a
                   href={product.href}

@@ -3,8 +3,8 @@
  * photos and catalog pieces placed by the Room Architect.
  */
 
-import { CATALOG_INDEX, type CatalogCategory, type CatalogItem } from "@/data/catalog";
-import { PRODUCT_INDEX, photoUrl, shopLabel, type Category } from "@/data/setups";
+import { CATALOG_INDEX, ESTIMATE_PROVENANCE, type CatalogCategory, type CatalogItem, type MountRequirement, type Retail } from "@/data/catalog";
+import { PRODUCT_INDEX, photoUrl, type Category } from "@/data/setups";
 
 export interface RoomItem {
   id: string;
@@ -12,10 +12,7 @@ export interface RoomItem {
   name: string;
   price: number;
   href: string;
-  /** Link text without the arrow, naming where `href` actually goes. */
-  shopLabel: string;
-  /** True when the link is a lookalike, not the exact piece in the photo. */
-  similar?: boolean;
+  retail: Retail;
   note: string;
   /** A 4:5 photo for the moodboard. */
   image: string;
@@ -69,7 +66,7 @@ export function resolveRoomItem(id: string): RoomItem | null {
       name: c.name,
       price: c.price,
       href: c.affiliateUrl,
-      shopLabel: "Search Amazon",
+      retail: c.retail,
       note: c.materialNote,
       image: catalogPhoto(c),
       source: "Room Architect",
@@ -86,8 +83,7 @@ export function resolveRoomItem(id: string): RoomItem | null {
     name: product.name,
     price: product.price,
     href: product.href,
-    shopLabel: shopLabel(product),
-    ...(product.match === "similar" ? { similar: true } : {}),
+    retail: product.retail ?? { provenance: ESTIMATE_PROVENANCE },
     note: product.note,
     image: photoUrl(setup.photo, 480),
     source: setup.title,
@@ -98,3 +94,30 @@ export function resolveRoomItem(id: string): RoomItem | null {
 export const isRoomItemId = (id: string) => id in CATALOG_INDEX || id in PRODUCT_INDEX;
 
 export const priceOf = (id: string) => resolveRoomItem(id)?.price ?? 0;
+
+/* ───────────────────────────── Mount badges ───────────────────────────── */
+
+export type MountBadge = MountRequirement;
+
+/** Desk lights that grip a desk edge or a monitor top. */
+const CLAMPS = /screenbar|key-light/;
+
+/**
+ * How a piece goes into a room, in one word a renter can act on:
+ * rugs and mats need nothing fixed down, desk lights clamp on, and everything else
+ * stands on its own feet.
+ */
+export function mountBadge(item: CatalogItem): MountBadge {
+  if (item.retail.provenance !== ESTIMATE_PROVENANCE) return item.retail.mountRequirement;
+  if (item.mount === "underlay") return "No-Drill";
+  if (item.mount === "surface" && CLAMPS.test(item.id)) return "Clamp";
+  return "Freestanding";
+}
+
+/** Width × depth, plus retailer-stated height for a verified listing. */
+export function dimensionsOf({ widthInches, depthInches, retail }: CatalogItem) {
+  const footprint = `${widthInches}″ × ${depthInches}″`;
+  if (retail.provenance === ESTIMATE_PROVENANCE) return footprint;
+  const height = typeof retail.heightInches === "number" ? retail.heightInches : retail.heightInches.join("–");
+  return `${footprint} × ${height}″`;
+}

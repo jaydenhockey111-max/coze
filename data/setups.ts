@@ -1,3 +1,5 @@
+import type { Retail } from "./catalog";
+
 export const MOODS = [
   "Kyoto Minimal",
   "Warm Analog",
@@ -44,6 +46,8 @@ export interface Product {
   match?: "similar";
   /** Where the price comes from, shown under it when it is not exact. */
   priceNote?: string;
+  /** Verified retail listing. Omitted products are a "Similar Style Estimate". */
+  retail?: Retail;
   /** Percentage coordinates in the 4:5 crop, when the photo has a visible match. */
   pin?: { x: number; y: number };
 }
@@ -118,6 +122,12 @@ export const SETUPS: Setup[] = [
         shopLabel: "Similar pick at Design Within Reach",
         match: "similar",
         priceNote: "Design Within Reach price, checked Dec 8, 2026. Finish not matched to the photo.",
+        retail: {
+          provenance: "Curated Match",
+          retailer: "Design Within Reach",
+          heightInches: 19.75,
+          mountRequirement: "Freestanding",
+        },
         x: 67,
         y: 40,
       }),
