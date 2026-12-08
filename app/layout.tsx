@@ -10,10 +10,10 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://coze.studio"),
   title: "COZE — Issue 01: Spaces Worth Living In",
   description:
-    "A shoppable lookbook of aesthetic workspaces, cozy bedrooms and minimalist creator studios. Tap any object to see what it is, what it's made of and where to buy it.",
+    "A shoppable lookbook of aesthetic workspaces, cozy bedrooms and minimalist creator studios. Explore curated pieces and close matches to recreate the look.",
   openGraph: {
     title: "COZE — Issue 01: Spaces Worth Living In",
-    description: "Six rooms, every object tagged. Build your own room receipt.",
+    description: "Six rooms with curated pieces and close matches. Build your own room receipt.",
     siteName: "COZE",
   },
 };

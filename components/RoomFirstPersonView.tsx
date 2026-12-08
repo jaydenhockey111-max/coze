@@ -773,10 +773,10 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
                     href={shown.item.affiliateUrl}
                     target="_blank"
                     rel="noopener noreferrer sponsored"
-                    aria-label={`Shop ${shown.item.brand} ${shown.item.name}, opens in a new tab`}
+                    aria-label={`Search Amazon for ${shown.item.brand} ${shown.item.name}, opens in a new tab`}
                     className="grid h-11 shrink-0 place-items-center rounded-full border border-ink px-3.5 text-[12.5px] font-semibold transition-colors duration-200 hover:bg-ink hover:text-canvas"
                   >
-                    Shop ↗
+                    Search Amazon ↗
                   </a>
                 </div>
               </div>

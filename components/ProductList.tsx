@@ -7,8 +7,7 @@ import type { Hotspots } from "./HotspotCanvas";
 import { useRoom } from "./RoomProvider";
 
 /**
- * Text index of the objects in a photo. Hovering a row lights up its pin,
- * so the list doubles as an accessible way to reach every hotspot.
+ * Shopping list for a room. Hovering a row with a visible match lights up its pin.
  */
 export function ProductList({ setup, hotspots, compact = false }: { setup: Setup; hotspots: Hotspots; compact?: boolean }) {
   const { isSaved, toggleSaved } = useRoom();
@@ -21,8 +20,8 @@ export function ProductList({ setup, hotspots, compact = false }: { setup: Setup
         return (
           <li
             key={product.id}
-            onPointerEnter={(e) => e.pointerType === "mouse" && hotspots.hoverOpen(product.id)}
-            onPointerLeave={(e) => e.pointerType === "mouse" && hotspots.hoverClose()}
+            onPointerEnter={(e) => e.pointerType === "mouse" && product.pin && hotspots.hoverOpen(product.id)}
+            onPointerLeave={(e) => e.pointerType === "mouse" && product.pin && hotspots.hoverClose()}
             className="relative flex items-center gap-4 border-b border-line py-2.5"
           >
             <motion.span
@@ -36,6 +35,17 @@ export function ProductList({ setup, hotspots, compact = false }: { setup: Setup
                 <span className="font-semibold">{product.brand}</span>{" "}
                 <span className="text-muted">{product.name}</span>
               </p>
+              {!product.pin && (
+                <a
+                  href={product.href}
+                  target="_blank"
+                  rel="noopener noreferrer sponsored"
+                  aria-label={`Search Amazon for ${product.brand} ${product.name}`}
+                  className="mt-1 inline-flex min-h-8 items-center text-[12px] text-muted underline underline-offset-4 hover:text-ink"
+                >
+                  Search Amazon ↗
+                </a>
+              )}
             </div>
             <span className="font-mono text-[13px] tabular-nums">{money(product.price)}</span>
             <motion.button

@@ -53,7 +53,7 @@ export interface CatalogItem {
   materialNote: string;
   /** Square-cropped Unsplash photo representing the item's style. */
   imageUrl: string;
-  /** Outbound Amazon search for the exact product. Opens in a new tab. */
+  /** Outbound Amazon search by brand and product name. Opens in a new tab. */
   affiliateUrl: string;
   mount: Mount;
   /** Taller than a windowsill (about 36 in). Kept off window walls. */

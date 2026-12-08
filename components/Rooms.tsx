@@ -30,8 +30,7 @@ export function Rooms() {
           The six rooms
         </h2>
         <p className="max-w-[44ch] text-[15px] leading-[1.65] text-muted lg:col-span-4 lg:col-start-9">
-          Filter by the feeling you&rsquo;re after or what you want to spend. Every price is for the object as
-          photographed, so room totals are honest.
+          Filter by the feeling you&rsquo;re after or what you want to spend. Curated pieces &amp; close matches to recreate the look — prices reflect typical retail estimates.
         </p>
       </div>
 

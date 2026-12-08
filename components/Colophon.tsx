@@ -13,8 +13,7 @@ export function Colophon() {
           <div>
             <dt className="font-serif text-[22px] leading-tight">How it works</dt>
             <dd className="mt-2 text-muted">
-              Every object worth knowing about carries a pin. Open one to read what it&rsquo;s made of, then save it
-              to your room receipt.
+              Explore the photo pins and the curated shopping list for each room. Save your picks to your room receipt.
             </dd>
           </div>
           <div>
@@ -26,7 +25,7 @@ export function Colophon() {
           <div>
             <dt className="font-serif text-[22px] leading-tight">Disclosure</dt>
             <dd className="mt-2 text-muted">
-              Shop links are affiliate links; COZE may earn a commission. Prices are list prices at publication.
+              COZE may earn a commission from qualifying purchases through affiliate links. Prices are typical retail estimates.
               Photography via Unsplash.
             </dd>
           </div>

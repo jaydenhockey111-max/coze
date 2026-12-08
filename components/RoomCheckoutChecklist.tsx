@@ -105,7 +105,7 @@ export function RoomCheckoutChecklist({ items, checked, total, onToggle }: Props
                 aria-label={`Search Amazon for ${brand} ${name} (opens in a new tab)`}
                 className="grid min-h-11 shrink-0 place-items-center rounded-full border border-line px-3 text-[12px] font-semibold hover:border-ink"
               >
-                Amazon ↗
+                Search Amazon ↗
               </a>
             </li>
           );
