@@ -36,6 +36,9 @@ export function ProductList({ setup, hotspots, compact = false }: { setup: Setup
                 <span className="font-semibold">{product.brand}</span>{" "}
                 <span className="text-muted">{product.name}</span>
               </p>
+              {product.match === "similar" && (
+                <p className="mt-0.5 font-mono text-[11px] text-muted">Similar pick, not the exact piece</p>
+              )}
             </div>
             <span className="font-mono text-[13px] tabular-nums">{money(product.price)}</span>
             <motion.button

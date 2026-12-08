@@ -4,7 +4,7 @@
  */
 
 import { CATALOG_INDEX, type CatalogCategory, type CatalogItem } from "@/data/catalog";
-import { PRODUCT_INDEX, photoUrl, type Category } from "@/data/setups";
+import { PRODUCT_INDEX, photoUrl, shopLabel, type Category } from "@/data/setups";
 
 export interface RoomItem {
   id: string;
@@ -12,6 +12,10 @@ export interface RoomItem {
   name: string;
   price: number;
   href: string;
+  /** Link text without the arrow, naming where `href` actually goes. */
+  shopLabel: string;
+  /** True when the link is a lookalike, not the exact piece in the photo. */
+  similar?: boolean;
   note: string;
   /** A 4:5 photo for the moodboard. */
   image: string;
@@ -65,6 +69,7 @@ export function resolveRoomItem(id: string): RoomItem | null {
       name: c.name,
       price: c.price,
       href: c.affiliateUrl,
+      shopLabel: `Shop at ${c.brand}`,
       note: c.materialNote,
       image: catalogPhoto(c),
       source: "Room Architect",
@@ -81,6 +86,8 @@ export function resolveRoomItem(id: string): RoomItem | null {
     name: product.name,
     price: product.price,
     href: product.href,
+    shopLabel: shopLabel(product),
+    ...(product.match === "similar" ? { similar: true } : {}),
     note: product.note,
     image: photoUrl(setup.photo, 480),
     source: setup.title,

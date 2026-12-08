@@ -10,6 +10,10 @@ export interface CheckoutItem {
   name: string;
   price: number;
   href: string;
+  /** Link text without the arrow. Defaults to an Amazon search. */
+  linkLabel?: string;
+  /** The link is a lookalike, not the exact piece. */
+  similar?: boolean;
 }
 
 interface Props {
@@ -30,8 +34,8 @@ export function RoomCheckoutChecklist({ items, checked, total, onToggle }: Props
   const shoppingList = () => [
     "# My Room shopping list",
     "",
-    ...items.flatMap(({ id, brand, name, price, href }) => [
-      `- [${purchased.has(id) ? "x" : " "}] ${brand} ${name} — ${money(price)}`,
+    ...items.flatMap(({ id, brand, name, price, href, similar }) => [
+      `- [${purchased.has(id) ? "x" : " "}] ${brand} ${name}${similar ? " (similar pick)" : ""} — ${money(price)}`,
       `  ${href}`,
     ]),
     "",
@@ -72,7 +76,7 @@ export function RoomCheckoutChecklist({ items, checked, total, onToggle }: Props
         />
       </div>
       <ul className="mt-3">
-        {items.map(({ id, brand, name, price, href }) => {
+        {items.map(({ id, brand, name, price, href, linkLabel, similar }) => {
           const done = purchased.has(id);
           return (
             <li key={id} className="flex items-center gap-3 border-b border-line py-2">
@@ -95,6 +99,7 @@ export function RoomCheckoutChecklist({ items, checked, total, onToggle }: Props
                   </span>
                   <span className="mt-0.5 block font-mono text-[12px] text-muted tabular-nums">
                     {money(price)}
+                    {similar ? " · similar pick" : ""}
                   </span>
                 </span>
               </label>
@@ -102,10 +107,14 @@ export function RoomCheckoutChecklist({ items, checked, total, onToggle }: Props
                 href={href}
                 target="_blank"
                 rel="noopener noreferrer sponsored"
-                aria-label={`Search Amazon for ${brand} ${name} (opens in a new tab)`}
+                aria-label={
+                  linkLabel
+                    ? `${linkLabel}, ${brand} ${name} (opens in a new tab)`
+                    : `Search Amazon for ${brand} ${name} (opens in a new tab)`
+                }
                 className="grid min-h-11 shrink-0 place-items-center rounded-full border border-line px-3 text-[12px] font-semibold hover:border-ink"
               >
-                Amazon ↗
+                {linkLabel ? linkLabel.replace(/^(Similar pick at|Search) /, "") : "Amazon"} ↗
               </a>
             </li>
           );

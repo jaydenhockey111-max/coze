@@ -10,7 +10,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import { photoUrl, type Product, type Setup } from "@/data/setups";
+import { photoUrl, shopLabel, type Product, type Setup } from "@/data/setups";
 import { useRoom } from "./RoomProvider";
 import { money } from "@/lib/format";
 
@@ -205,7 +205,7 @@ function Pin({ product, index, hotspots, revealed, ref }: PinProps) {
     <motion.button
       ref={ref}
       type="button"
-      aria-label={`${product.brand} ${product.name}, ${money(product.price)}`}
+      aria-label={`${product.match === "similar" ? "Similar pick: " : ""}${product.brand} ${product.name}, ${money(product.price)}`}
       aria-expanded={isActive}
       aria-controls={isActive ? `spec-${product.id}` : undefined}
       onPointerEnter={(e) => isMouse(e) && hoverOpen(product.id)}
@@ -391,9 +391,17 @@ function SpecCard({ product, anchor, hotspots }: { product: Product; anchor: HTM
         <p className="text-[13px] font-semibold tracking-tight">{product.brand}</p>
         <p className="font-mono text-[11px] text-muted">{product.category}</p>
       </div>
+      {product.match === "similar" && (
+        <p className="mt-2 inline-flex rounded-full border border-line px-2.5 py-0.5 font-mono text-[11px] text-muted">
+          Similar pick
+        </p>
+      )}
       <h3 className="mt-1.5 font-serif text-[27px] leading-[1.02] tracking-[-0.015em]">{product.name}</h3>
       <p className="mt-3 text-[13.5px] leading-relaxed text-muted">{product.note}</p>
       <p className="mt-4 font-mono text-[22px] font-medium tracking-tight">{money(product.price)}</p>
+      {product.priceNote && (
+        <p className="mt-1 font-mono text-[11px] leading-snug text-muted">{product.priceNote}</p>
+      )}
 
       <div className="mt-4 grid gap-2">
         <motion.button
@@ -424,7 +432,7 @@ function SpecCard({ product, anchor, hotspots }: { product: Product; anchor: HTM
           rel="noopener noreferrer sponsored"
           className="flex h-11 items-center justify-center rounded-full border border-line text-[14px] font-medium transition-colors duration-200 hover:border-ink hover:bg-ink hover:text-canvas"
         >
-          Shop at {product.brand} ↗
+          {shopLabel(product)} ↗
         </a>
       </div>
     </motion.div>

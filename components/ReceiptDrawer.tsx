@@ -53,7 +53,7 @@ export function ReceiptDrawer() {
     const blueprintItems: BlueprintItem[] = [];
     const styleCounts = new Map<Style, number>();
     for (const item of items) {
-      const { id, brand, name, price, catalog } = item;
+      const { id, brand, name, price, catalog, shopLabel, similar } = item;
       const product = { id, brand, name, price };
       const lookbook = PRODUCT_INDEX[id];
       const matchId = LOOKBOOK_CATALOG_MATCHES[id];
@@ -61,7 +61,11 @@ export function ReceiptDrawer() {
       const query = new URLSearchParams({ k: `${brand} ${name}` });
       checkoutItems.push({
         ...product,
-        href: photoMatch?.affiliateUrl ?? `https://www.amazon.com/s?${query}`,
+        ...(photoMatch
+          ? { href: photoMatch.affiliateUrl }
+          : lookbook?.product.shopLabel
+            ? { href: item.href, linkLabel: shopLabel, similar }
+            : { href: `https://www.amazon.com/s?${query}` }),
       });
       blueprintItems.push({
         ...product,
@@ -480,7 +484,11 @@ function Moodboard({
                       </p>
                       {feature && <p className="mt-1.5 text-[12px] leading-[1.5] opacity-70">{item.note}</p>}
                       <p className="mt-1 truncate text-[10.5px] opacity-50">
-                        {item.catalog ? "Placed by the Room Architect" : `Seen in ${item.source}`}
+                        {item.catalog
+                          ? "Placed by the Room Architect"
+                          : item.similar
+                            ? `Similar pick for ${item.source}`
+                            : `Seen in ${item.source}`}
                       </p>
                       <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
                         <span className="font-mono text-[13px] tabular-nums">{money(item.price)}</span>
@@ -488,10 +496,10 @@ function Moodboard({
                           href={item.href}
                           target="_blank"
                           rel="noopener noreferrer sponsored"
-                          aria-label={`Shop ${item.brand} ${item.name}, opens in a new tab`}
+                          aria-label={`${item.shopLabel}, ${item.brand} ${item.name}, opens in a new tab`}
                           className="text-[12px] font-semibold underline decoration-receipt-ink/30 underline-offset-[3px] hover:decoration-receipt-ink"
                         >
-                          Shop at {item.brand} ↗
+                          {item.shopLabel} ↗
                         </a>
                         <button
                           type="button"

@@ -30,8 +30,20 @@ export interface Product {
   category: Category;
   /** One sentence, design-magazine voice, about material and feel. */
   note: string;
-  /** Outbound shop link (Amazon search for the exact product). */
+  /** Outbound shop link. Defaults to an Amazon search for brand + name. */
   href: string;
+  /**
+   * Link text without the arrow, when it should name the real destination
+   * (e.g. "Search Amazon"). Falls back to "Shop at {brand}".
+   */
+  shopLabel?: string;
+  /**
+   * "similar" when the link is a verified lookalike, not a confirmed match
+   * for the exact model and finish in the photo. The UI labels it "Similar pick".
+   */
+  match?: "similar";
+  /** Where the price comes from, shown under it when it is not exact. */
+  priceNote?: string;
   /** Pin position as a percentage of the 4:5 photo crop. Kept within 15–85. */
   x: number;
   y: number;
@@ -66,11 +78,15 @@ export function photoUrl(photo: string, width: number) {
 function p(
   setupId: string,
   slug: string,
-  rest: Omit<Product, "id" | "href">,
+  rest: Omit<Product, "id" | "href"> & { href?: string },
 ): Product {
   const id = `${setupId}-${slug}`;
   return { id, href: shopUrl(rest.brand, rest.name), ...rest };
 }
+
+/** Link text for a product, without the trailing arrow. */
+export const shopLabel = (product: Pick<Product, "brand" | "shopLabel">) =>
+  product.shopLabel ?? `Shop at ${product.brand}`;
 
 export const SETUPS: Setup[] = [
   {
@@ -85,15 +101,23 @@ export const SETUPS: Setup[] = [
       "Morning light does the decorating here: one lamp, one stem, one chair that asks you to sit up straight. Everything on the desk earns its place or leaves by noon.",
     products: [
       p("paper-room", "aj-lamp", {
-        brand: "Lumens",
-        name: "Asymmetric Steel Task Lamp, Chalk",
-        price: 389,
+        brand: "Anglepoise",
+        name: "Type 75 Mini Desk Lamp",
+        price: 370,
         category: "Lighting",
-        note: "A tilted mid-century shade throws a precise pool of light, its powder-coated steel cool to the touch and quietly architectural.",
+        note: "Kenneth Grange's sprung steel arms and tilted cone shade, a close cousin of the lamp on this desk rather than the exact piece.",
+        // Verified 2026-12-08 on the live DWR page: "Type 75 Mini Desk Lamp", Anglepoise,
+        // Sir Kenneth Grange, $370.00, item no. 100106256. The photo's exact model and
+        // finish can't be confirmed, so this is labelled a similar pick.
+        href: "https://www.dwr.com/lighting-table-lamps/type-75-mini-desk-lamp/2196971.html",
+        shopLabel: "Similar pick at Design Within Reach",
+        match: "similar",
+        priceNote: "Design Within Reach price, checked Dec 8, 2026. Finish not matched to the photo.",
         x: 67,
         y: 40,
       }),
       p("paper-room", "bud-vase", {
+        shopLabel: "Search Amazon",
         brand: "Kinto",
         name: "Loop Stoneware Bud Vase",
         price: 38,
@@ -103,6 +127,7 @@ export const SETUPS: Setup[] = [
         y: 50,
       }),
       p("paper-room", "trestle-desk", {
+        shopLabel: "Search Amazon",
         brand: "Hem",
         name: "Trestle Writing Desk, Oiled Oak",
         price: 649,
@@ -112,6 +137,7 @@ export const SETUPS: Setup[] = [
         y: 68,
       }),
       p("paper-room", "bentwood-chair", {
+        shopLabel: "Search Amazon",
         brand: "Muuto",
         name: "Visu Chair, Walnut Shell",
         price: 425,
@@ -121,6 +147,7 @@ export const SETUPS: Setup[] = [
         y: 62,
       }),
       p("paper-room", "desk-sleeve", {
+        shopLabel: "Search Amazon",
         brand: "Hender Scheme",
         name: "Vegetable-Tanned Document Sleeve",
         price: 186,
@@ -130,6 +157,7 @@ export const SETUPS: Setup[] = [
         y: 57,
       }),
       p("paper-room", "linen-runner", {
+        shopLabel: "Search Amazon",
         brand: "Fog Linen Work",
         name: "Washed Linen Floor Runner",
         price: 98,
