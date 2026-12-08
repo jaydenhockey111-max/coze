@@ -65,7 +65,7 @@ Hard rules:
 - **`FilterDock`**: a fixed bottom glass pill, shown while `#rooms` is in view. Two radio groups (Mood, Budget) with `layoutId` spring indicators (`dock-mood`, `dock-budget`) and a live room count. Changing a filter scrolls back to the top of the list if needed. The empty state names the clash and offers a one-click fix.
 - **`SetupSpread`**: one room as a magazine spread: mood and budget chips, serif title, dateline, serif story, product list, room total, "Add all N to My Room".
 - **`ReceiptDrawer`**: the "My Room" slide-over. A thermal receipt (mono, dashed rules, zig-zag `.receipt-edge`, a barcode generated from the saved ids) prints downward when it opens. Then "Copy Shareable Setup Link" (`?room=id1,id2`) and a shopping checklist with progress and per-item shop links. Focus goes to close, Escape closes, body scroll is locked.
-- **`RoomProvider`**: saved ids, checked ids and lighting, persisted to `localStorage` key `coze.room.v1`. Merges `?room=` on load, drops unknown ids, opens the drawer and cleans the URL.
+- **`RoomProvider`**: saved ids, checked ids and lighting, persisted to `localStorage` key `talo.room.v1`. Merges `?room=` on load, drops unknown ids, opens the drawer and cleans the URL.
 - **Global texture**: `.grain` (animated SVG turbulence, multiply by day and overlay at night) and `.after-hours-glow`.
 
 ## Data (`data/setups.ts`)

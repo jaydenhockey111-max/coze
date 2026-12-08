@@ -26,7 +26,7 @@ export const viewport: Viewport = {
 };
 
 // Sets the lighting mode before first paint so night readers never see a flash of daylight.
-const lightingScript = `try{var s=JSON.parse(localStorage.getItem("talo.room.v1")||localStorage.getItem("coze.room.v1")||"{}");document.documentElement.dataset.light=s.lighting==="night"?"night":"morning"}catch(e){document.documentElement.dataset.light="morning"}`;
+const lightingScript = `try{var s=JSON.parse(localStorage.getItem("talo.room.v1")||"{}");document.documentElement.dataset.light=s.lighting==="night"?"night":"morning"}catch(e){document.documentElement.dataset.light="morning"}`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
