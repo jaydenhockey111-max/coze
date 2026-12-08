@@ -90,6 +90,6 @@ Plain verbs, sentence case, specific. Buttons say exactly what happens ("Add all
 
 - The guided setup bar is a bordered **specification sheet**: `1px solid ink` hairlines between lettered cells (A budget cap, B room, C already own, D advanced). Plan first, browse second.
 - Controls sink one pixel when pressed (global `:active` rule). Everything numeric is tabular (`body` and `.font-mono`), so totals never jitter.
-- `LinkBadge` separates a **Verified direct link** (solid ink, listed in `VERIFIED_DIRECT_LINKS` in `lib/roomItems.ts`) from a **Curated style estimate** (dashed). Add a URL to that set only after opening it and confirming the exact product.
+- `ProvenanceTag` separates a verified listing (**Exact Item** or **Curated Match**: solid ink with a check) from a **Similar Style Estimate** (dashed, quieter). A piece only counts as verified when its catalog `retail` snapshot says so.
 - Saved rooms live under `talo.room.v1`. Legacy `coze.*` keys migrate on load in `RoomProvider` and are then removed.
 - On phones (under 640px) the My Room drawer, the Room Architect inspector, the share dialog and the first-person product card are bottom sheets with `env(safe-area-inset-bottom)` padding.

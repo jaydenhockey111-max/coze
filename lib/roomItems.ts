@@ -3,7 +3,7 @@
  * photos and catalog pieces placed by the Room Architect.
  */
 
-import { CATALOG_INDEX, type CatalogCategory, type CatalogItem } from "@/data/catalog";
+import { CATALOG_INDEX, ESTIMATE_PROVENANCE, type CatalogCategory, type CatalogItem, type MountRequirement, type Retail } from "@/data/catalog";
 import { PRODUCT_INDEX, photoUrl, type Category } from "@/data/setups";
 
 export interface RoomItem {
@@ -12,6 +12,7 @@ export interface RoomItem {
   name: string;
   price: number;
   href: string;
+  retail: Retail;
   note: string;
   /** A 4:5 photo for the moodboard. */
   image: string;
@@ -65,6 +66,7 @@ export function resolveRoomItem(id: string): RoomItem | null {
       name: c.name,
       price: c.price,
       href: c.affiliateUrl,
+      retail: c.retail,
       note: c.materialNote,
       image: catalogPhoto(c),
       source: "Room Architect",
@@ -81,6 +83,7 @@ export function resolveRoomItem(id: string): RoomItem | null {
     name: product.name,
     price: product.price,
     href: product.href,
+    retail: { provenance: ESTIMATE_PROVENANCE },
     note: product.note,
     image: photoUrl(setup.photo, 480),
     source: setup.title,
@@ -94,7 +97,7 @@ export const priceOf = (id: string) => resolveRoomItem(id)?.price ?? 0;
 
 /* ───────────────────────────── Mount badges ───────────────────────────── */
 
-export type MountBadge = "Freestanding" | "Clamp" | "No-Drill";
+export type MountBadge = MountRequirement;
 
 /** Desk lights that grip a desk edge or a monitor top. */
 const CLAMPS = /screenbar|key-light/;
@@ -105,24 +108,16 @@ const CLAMPS = /screenbar|key-light/;
  * stands on its own feet.
  */
 export function mountBadge(item: CatalogItem): MountBadge {
+  if (item.retail.provenance !== ESTIMATE_PROVENANCE) return item.retail.mountRequirement;
   if (item.mount === "underlay") return "No-Drill";
   if (item.mount === "surface" && CLAMPS.test(item.id)) return "Clamp";
   return "Freestanding";
 }
 
-/** `47″ × 31″`, the footprint as drawn on the plan. */
-export const dimensionsOf = (item: Pick<CatalogItem, "widthInches" | "depthInches">) =>
-  `${item.widthInches}″ × ${item.depthInches}″`;
-
-/* ───────────────────────────── Link kinds ───────────────────────────── */
-
-export type LinkKind = "direct" | "estimate";
-
-/**
- * Product pages a person has opened and confirmed. Everything else is a search
- * link to a close match, so its price is a typical retail estimate.
- * Add a URL here only after checking it lands on the exact product.
- */
-export const VERIFIED_DIRECT_LINKS: ReadonlySet<string> = new Set<string>();
-
-export const linkKind = (href: string): LinkKind => (VERIFIED_DIRECT_LINKS.has(href) ? "direct" : "estimate");
+/** Width × depth, plus retailer-stated height for a verified listing. */
+export function dimensionsOf({ widthInches, depthInches, retail }: CatalogItem) {
+  const footprint = `${widthInches}″ × ${depthInches}″`;
+  if (retail.provenance === ESTIMATE_PROVENANCE) return footprint;
+  const height = typeof retail.heightInches === "number" ? retail.heightInches : retail.heightInches.join("–");
+  return `${footprint} × ${height}″`;
+}

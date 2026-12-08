@@ -1,9 +1,11 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
+import { ESTIMATE_PROVENANCE } from "@/data/catalog";
 import type { Setup } from "@/data/setups";
 import { money } from "@/lib/format";
 import type { Hotspots } from "./HotspotCanvas";
+import { ProvenanceTag } from "./ProvenanceTag";
 import { useRoom } from "./RoomProvider";
 
 /**
@@ -35,6 +37,7 @@ export function ProductList({ setup, hotspots, compact = false }: { setup: Setup
                 <span className="font-semibold">{product.brand}</span>{" "}
                 <span className="text-muted">{product.name}</span>
               </p>
+              <ProvenanceTag provenance={ESTIMATE_PROVENANCE} className="mt-1" />
               {!product.pin && (
                 <a
                   href={product.href}

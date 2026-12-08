@@ -9,7 +9,7 @@ import { money } from "@/lib/format";
 import { CEILING, EYE, IN, buildRoomScene, type LightMode } from "@/lib/room3d";
 import { dimensionsOf } from "@/lib/roomItems";
 import { framePoint, type Pt, type RoomLayout } from "@/lib/roomEngine";
-import { LinkBadge } from "./LinkBadge";
+import { RetailLink } from "./RetailLink";
 import { MountChip } from "./MountChip";
 import { useRoom } from "./RoomProvider";
 
@@ -800,10 +800,7 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
                       Already own
                     </span>
                   ) : (
-                    <>
-                      <MountChip item={shown.item} />
-                      <LinkBadge href={shown.item.affiliateUrl} className="max-sm:hidden" />
-                    </>
+                    <MountChip item={shown.item} />
                   )}
                 </p>
                 <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-[1.5] text-muted max-sm:hidden">{shown.item.materialNote}</p>
@@ -819,16 +816,12 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
                   >
                     {room.isSaved(shown.item.id) ? "✓ In My Room" : "+ Add to My Room"}
                   </button>
-                  <a
+                  <RetailLink
                     href={shown.item.affiliateUrl}
-                    target="_blank"
-                    rel="noopener noreferrer sponsored"
-                    aria-label={`Search Amazon for ${shown.item.brand} ${shown.item.name}, opens in a new tab`}
-                    className="grid h-11 shrink-0 place-items-center rounded-full border border-ink px-3.5 text-[12.5px] font-semibold transition-colors duration-200 hover:bg-ink hover:text-canvas"
-                  >
-                    <span className="sm:hidden">Shop ↗</span>
-                    <span className="max-sm:hidden">Search Amazon ↗</span>
-                  </a>
+                    retail={shown.item.retail}
+                    productName={`${shown.item.brand} ${shown.item.name}`}
+                    className="grid h-11 shrink-0 place-items-center rounded-full border border-ink px-2 text-[11px] sm:px-3.5 sm:text-[12.5px] font-semibold transition-colors duration-200 hover:bg-ink hover:text-canvas"
+                  />
                 </div>
                 )}
               </div>

@@ -10,11 +10,11 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { createPortal } from "react-dom";
+import { ESTIMATE_PROVENANCE } from "@/data/catalog";
 import { photoUrl, type Product, type Setup } from "@/data/setups";
 import { useRoom } from "./RoomProvider";
 import { money } from "@/lib/format";
-import { linkKind } from "@/lib/roomItems";
-import { LinkBadge } from "./LinkBadge";
+import { ProvenanceTag } from "./ProvenanceTag";
 
 /* ──────────────────────────────────────────────────────────────
    useHotspots — shared open/close logic so a canvas and its
@@ -400,8 +400,8 @@ function SpecCard({ product, anchor, hotspots }: { product: Product; anchor: HTM
       </div>
       <h3 className="mt-1.5 font-serif text-[27px] leading-[1.02] tracking-[-0.015em]">{product.name}</h3>
       <p className="mt-3 text-[13.5px] leading-relaxed text-muted">{product.note}</p>
-      <p className="mt-4 font-mono text-[22px] font-medium tracking-tight tabular-nums">{money(product.price)}</p>
-      <LinkBadge href={product.href} className="mt-2" />
+      <p className="mt-4 font-mono text-[22px] font-medium tracking-tight">{money(product.price)}</p>
+      <ProvenanceTag provenance={ESTIMATE_PROVENANCE} className="mt-2" />
 
       <div className="mt-4 grid gap-2">
         <motion.button
@@ -430,9 +430,7 @@ function SpecCard({ product, anchor, hotspots }: { product: Product; anchor: HTM
           href={product.href}
           target="_blank"
           rel="noopener noreferrer sponsored"
-          className={`flex h-11 items-center justify-center rounded-full border text-[14px] font-medium transition-colors duration-200 hover:border-ink hover:bg-ink hover:text-canvas ${
-            linkKind(product.href) === "direct" ? "border-ink" : "border-dashed border-muted"
-          }`}
+          className="flex h-11 items-center justify-center rounded-full border border-dashed border-muted text-[14px] font-medium transition-colors duration-200 hover:border-ink hover:bg-ink hover:text-canvas"
         >
           Search Amazon ↗
         </a>

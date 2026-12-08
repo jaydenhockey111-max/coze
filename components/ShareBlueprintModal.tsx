@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { STYLES, type Style } from "@/data/catalog";
+import { STYLES, type Provenance, type Style } from "@/data/catalog";
 import { money } from "@/lib/format";
 
 export interface BlueprintItem {
@@ -9,6 +9,7 @@ export interface BlueprintItem {
   brand: string;
   name: string;
   price: number;
+  provenance: Provenance;
   imageUrl: string;
   pin?: { x: number; y: number };
 }
@@ -16,7 +17,6 @@ export interface BlueprintItem {
 interface Props {
   items: readonly BlueprintItem[];
   suggestedStyle: Style;
-  total: number;
 }
 
 const FORMATS = {
@@ -69,8 +69,8 @@ function drawCard(
   canvas: HTMLCanvasElement,
   format: Format,
   roomStyle: Style,
-  total: number,
-  itemCount: number,
+  summary: string,
+  subtotal: number,
   featured: readonly BlueprintItem[],
   photos: ReadonlyMap<string, ImageBitmap>,
 ) {
@@ -102,8 +102,9 @@ function drawCard(
   ctx.font = `108px ${displayFont}`;
   ctx.fillText(roomStyle, GUTTER, header + 42, CONTENT_WIDTH);
   ctx.font = `29px ${detailFont}`;
-  const count = `${itemCount} ${itemCount === 1 ? "piece" : "pieces"}`;
-  ctx.fillText(`${money(total)} total budget  /  ${count}`, GUTTER, header + 163, CONTENT_WIDTH);
+  ctx.fillText(money(subtotal), GUTTER, header + 149, CONTENT_WIDTH);
+  ctx.font = `19px ${detailFont}`;
+  ctx.fillText(summary, GUTTER, header + 188, CONTENT_WIDTH);
   rule(gridTop - 26);
 
   const singleRow = featured.length <= 2;
@@ -126,6 +127,13 @@ function drawCard(
       ctx.textAlign = "left";
     }
 
+    const badge = item.provenance === "Exact Item" ? "Verified Link" : item.provenance;
+    ctx.font = `20px ${detailFont}`;
+    ctx.fillStyle = paper;
+    ctx.fillRect(x + 12, y + 12, ctx.measureText(badge).width + 24, 38);
+    ctx.fillStyle = ink;
+    ctx.fillText(badge, x + 24, y + 21);
+
     ctx.font = `34px ${displayFont}`;
     ctx.fillText(fitText(ctx, item.name, columnWidth), x, y + imageHeight + 12);
     ctx.font = `23px ${detailFont}`;
@@ -135,9 +143,9 @@ function drawCard(
   rule(footer - 15);
   ctx.font = `43px ${displayFont}`;
   ctx.fillText("talo.room", GUTTER, footer);
+  ctx.font = `19px ${detailFont}`;
   ctx.textAlign = "right";
-  ctx.fillText("TALO", GUTTER + CONTENT_WIDTH, footer);
-  ctx.textAlign = "left";
+  ctx.fillText("Representative photography", WIDTH - GUTTER, footer + 12);
 }
 
 function pngBlob(canvas: HTMLCanvasElement) {
@@ -149,7 +157,7 @@ function pngBlob(canvas: HTMLCanvasElement) {
   });
 }
 
-export function ShareBlueprintModal({ items, suggestedStyle, total }: Props) {
+export function ShareBlueprintModal({ items, suggestedStyle }: Props) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -160,6 +168,11 @@ export function ShareBlueprintModal({ items, suggestedStyle, total }: Props) {
   const [attempt, setAttempt] = useState(0);
   const [selectedStyle, setSelectedStyle] = useState<Style | null>(null);
   const roomStyle = selectedStyle ?? suggestedStyle;
+  const maxTiles = 4;
+  const count = items.length;
+  const shown = Math.min(count, maxTiles);
+  const subtotal = items.reduce((sum, item) => sum + item.price, 0);
+  const summary = `Showing ${shown} of ${count} items • Est. merchandise subtotal (excl. tax/shipping)`;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -173,7 +186,7 @@ export function ShareBlueprintModal({ items, suggestedStyle, total }: Props) {
     setFailed(false);
 
     const render = async () => {
-      const featured = [...items].sort((a, b) => b.price - a.price).slice(0, 4);
+      const featured = [...items].sort((a, b) => b.price - a.price).slice(0, maxTiles);
       const urls = Array.from(new Set(featured.map(({ imageUrl }) => imageUrl)));
       const [loaded] = await Promise.all([
         Promise.allSettled(urls.map(async (url) => [url, await loadImage(url, controller.signal)] as const)),
@@ -188,7 +201,7 @@ export function ShareBlueprintModal({ items, suggestedStyle, total }: Props) {
 
       try {
         if (!active) return;
-        drawCard(canvas, format, roomStyle, total, items.length, featured, photos);
+        drawCard(canvas, format, roomStyle, summary, subtotal, featured, photos);
         const blob = await pngBlob(canvas);
         if (!active) return;
         objectUrl = URL.createObjectURL(blob);
@@ -208,7 +221,7 @@ export function ShareBlueprintModal({ items, suggestedStyle, total }: Props) {
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [open, items, roomStyle, total, format, attempt]);
+  }, [open, items, roomStyle, summary, subtotal, format, attempt]);
 
   return (
     <>
@@ -283,7 +296,7 @@ export function ShareBlueprintModal({ items, suggestedStyle, total }: Props) {
         <canvas
           ref={canvasRef}
           role="img"
-          aria-label={`${roomStyle} share card, ${items.length} saved pieces totaling ${money(total)}`}
+          aria-label={`${roomStyle} share card. ${summary}: ${money(subtotal)}`}
           hidden={!result}
           className="mx-auto h-auto max-h-[56dvh] max-w-full object-contain"
         />

@@ -2,8 +2,10 @@
 
 import { motion } from "framer-motion";
 import { useId, useState } from "react";
+import { ESTIMATE_PROVENANCE, type Retail } from "@/data/catalog";
+import { ProvenanceTag } from "./ProvenanceTag";
+import { RetailLink } from "./RetailLink";
 import { money } from "@/lib/format";
-import { LinkBadge } from "./LinkBadge";
 
 export interface CheckoutItem {
   id: string;
@@ -11,6 +13,7 @@ export interface CheckoutItem {
   name: string;
   price: number;
   href: string;
+  retail: Retail;
 }
 
 interface Props {
@@ -31,12 +34,13 @@ export function RoomCheckoutChecklist({ items, checked, total, onToggle }: Props
   const shoppingList = () => [
     "# My Room shopping list",
     "",
-    ...items.flatMap(({ id, brand, name, price, href }) => [
-      `- [${purchased.has(id) ? "x" : " "}] ${brand} ${name} — ${money(price)}`,
+    ...items.flatMap(({ id, brand, name, price, href, retail }) => [
+      `- [${purchased.has(id) ? "x" : " "}] ${brand} ${name} — ${money(price)} · ${retail.provenance}`,
       `  ${href}`,
+      ...(retail.provenance !== ESTIMATE_PROVENANCE && retail.installationNote ? [`  ${retail.installationNote}`] : []),
     ]),
     "",
-    `Estimated total — ${money(total)}`,
+    `Est. merchandise subtotal (excl. tax/shipping) — ${money(total)}`,
     "talo.room",
   ].join("\n");
 
@@ -73,7 +77,7 @@ export function RoomCheckoutChecklist({ items, checked, total, onToggle }: Props
         />
       </div>
       <ul className="mt-3">
-        {items.map(({ id, brand, name, price, href }) => {
+        {items.map(({ id, brand, name, price, href, retail }) => {
           const done = purchased.has(id);
           return (
             <li key={id} className="flex items-center gap-3 border-b border-line py-2">
@@ -94,21 +98,21 @@ export function RoomCheckoutChecklist({ items, checked, total, onToggle }: Props
                   <span className={`block text-[13px] leading-snug [overflow-wrap:anywhere] ${done ? "text-muted line-through" : ""}`}>
                     {brand} {name}
                   </span>
-                  <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[12px] text-muted tabular-nums">
+                  <span className="mt-0.5 block font-mono text-[12px] text-muted tabular-nums">
                     {money(price)}
-                    <LinkBadge href={href} />
+                    <ProvenanceTag provenance={retail.provenance} className="ml-2" />
                   </span>
+                  {retail.provenance !== ESTIMATE_PROVENANCE && retail.installationNote && (
+                    <span className="mt-0.5 block text-[11px] leading-snug text-muted">{retail.installationNote}</span>
+                  )}
                 </span>
               </label>
-              <a
+              <RetailLink
                 href={href}
-                target="_blank"
-                rel="noopener noreferrer sponsored"
-                aria-label={`Search Amazon for ${brand} ${name} (opens in a new tab)`}
+                retail={retail}
+                productName={`${brand} ${name}`}
                 className="grid min-h-11 shrink-0 place-items-center rounded-full border border-line px-3 text-[12px] font-semibold hover:border-ink"
-              >
-                Search Amazon ↗
-              </a>
+              />
             </li>
           );
         })}

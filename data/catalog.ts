@@ -1,6 +1,6 @@
 /**
  * TALO master catalog: real furniture, lighting and gear the Room Architect
- * can place. Prices are approximate US list prices in whole dollars.
+ * can place. Prices are in US dollars, with retail snapshots for the verified pilot.
  * Footprints are the item's plan-view bounding box in inches, with
  * `widthInches` running along the wall it backs onto and `depthInches`
  * running into the room.
@@ -38,13 +38,30 @@ export type CatalogCategory = (typeof CATEGORIES)[number];
  */
 export type Mount = "floor" | "tuck" | "surface" | "underlay";
 
+export const ESTIMATE_PROVENANCE = "Similar Style Estimate";
+export type Provenance = typeof ESTIMATE_PROVENANCE | "Curated Match" | "Exact Item";
+export type MountRequirement = "Freestanding" | "Clamp" | "No-Drill";
+
+type VerifiedRetail = {
+  provenance: Exclude<Provenance, typeof ESTIMATE_PROVENANCE>;
+  retailer: string;
+  heightInches: number | readonly [min: number, max: number];
+  mountRequirement: MountRequirement;
+  installationNote?: string;
+};
+
+export type Retail = VerifiedRetail | { provenance: typeof ESTIMATE_PROVENANCE };
+
+export const retailerAction = (retailer?: string) =>
+  retailer ? `Shop at ${retailer} ↗` : "Search Amazon ↗";
+
 export interface CatalogItem {
   /** Stable slug, `${category}-${brand}-${model}`. Used in share links, never rename. */
   id: string;
   name: string;
   brand: string;
   category: CatalogCategory;
-  /** Approximate US list price, whole USD. */
+  /** US merchandise price, excluding tax and shipping. */
   price: number;
   widthInches: number;
   depthInches: number;
@@ -53,8 +70,9 @@ export interface CatalogItem {
   materialNote: string;
   /** Square-cropped Unsplash photo representing the item's style. */
   imageUrl: string;
-  /** Outbound Amazon search by brand and product name. Opens in a new tab. */
+  /** Direct retailer listing when verified, Amazon search otherwise. */
   affiliateUrl: string;
+  retail: Retail;
   mount: Mount;
   /** Taller than a windowsill (about 36 in). Kept off window walls. */
   tall?: boolean;
@@ -66,9 +84,14 @@ const unsplash = (id: string) =>
 const amazon = (query: string) =>
   `https://www.amazon.com/s?${new URLSearchParams({ k: query })}`;
 
-const item = (draft: Omit<CatalogItem, "affiliateUrl">): CatalogItem => ({
+type CatalogDraft = Omit<CatalogItem, "affiliateUrl" | "retail"> & (
+  { affiliateUrl: string; retail: VerifiedRetail } | { affiliateUrl?: never; retail?: never }
+);
+
+const item = (draft: CatalogDraft): CatalogItem => ({
   ...draft,
-  affiliateUrl: amazon(`${draft.brand} ${draft.name}`),
+  affiliateUrl: draft.affiliateUrl ?? amazon(`${draft.brand} ${draft.name}`),
+  retail: draft.retail ?? { provenance: ESTIMATE_PROVENANCE },
 });
 
 export const CATALOG: CatalogItem[] = [
@@ -127,14 +150,21 @@ export const CATALOG: CatalogItem[] = [
   }),
   item({
     id: "desk-ikea-trotten",
-    name: "Trotten Sit/Stand Desk",
+    name: "Trotten Electric Sit/Stand Desk, Ash Effect/White",
     brand: "IKEA",
     category: "desk",
-    price: 299,
-    widthInches: 47,
-    depthInches: 31,
+    price: 259.99,
+    widthInches: 47.25,
+    depthInches: 27.5,
     styles: ["Industrial Loft", "Soft Nordic"],
-    materialNote: "Powder-coated steel frame and a hand crank, honest about how it moves.",
+    materialNote: "Ash-effect top on a white steel frame with electric height adjustment.",
+    affiliateUrl: "https://www.ikea.com/us/en/p/trotten-desk-sit-stand-electric-ash-effect-white-s49621890/",
+    retail: {
+      provenance: "Curated Match",
+      retailer: "IKEA",
+      heightInches: [28, 46.5],
+      mountRequirement: "Freestanding",
+    },
     imageUrl: unsplash("1622126755582-16754165dce8"),
     mount: "floor",
   }),
@@ -233,14 +263,21 @@ export const CATALOG: CatalogItem[] = [
   }),
   item({
     id: "seating-ikea-markus",
-    name: "Markus Office Chair",
+    name: "Markus Office Chair, Vissle Dark Gray (Medium)",
     brand: "IKEA",
     category: "seating",
-    price: 229,
-    widthInches: 24,
-    depthInches: 24,
+    price: 299.99,
+    widthInches: 24.375,
+    depthInches: 23.625,
     styles: ["Industrial Loft", "Midnight Studio"],
     materialNote: "Black mesh back and a tall headrest, the hard-working default of a thousand studios.",
+    affiliateUrl: "https://www.ikea.com/us/en/p/markus-office-chair-vissle-dark-gray-90289172/",
+    retail: {
+      provenance: "Exact Item",
+      retailer: "IKEA",
+      heightInches: [50.75, 55.125],
+      mountRequirement: "Freestanding",
+    },
     imageUrl: unsplash("1713968686455-1af80cfd7b58"),
     mount: "tuck",
   }),
@@ -404,14 +441,22 @@ export const CATALOG: CatalogItem[] = [
   }),
   item({
     id: "bed_sofa-ikea-hemnes-daybed",
-    name: "Hemnes Day-Bed Frame, White",
+    name: "Hemnes Daybed Frame with 3 Drawers, White (Twin)",
     brand: "IKEA",
     category: "bed_sofa",
-    price: 399,
-    widthInches: 80,
-    depthInches: 34,
+    price: 449,
+    widthInches: 78.375,
+    depthInches: 41.375,
     styles: ["Soft Nordic", "Sunlit Botanical", "Kyoto Minimal"],
-    materialNote: "Solid pine spindles in a chalky white, a sofa by day and a guest bed by night.",
+    materialNote: "A white daybed with three drawers and a slatted pull-out base.",
+    affiliateUrl: "https://www.ikea.com/us/en/p/hemnes-daybed-frame-with-3-drawers-white-30349329/",
+    retail: {
+      provenance: "Curated Match",
+      retailer: "IKEA",
+      heightInches: 32.625,
+      mountRequirement: "Freestanding",
+      installationNote: "Two twin mattresses and bed linens are sold separately. Allow 76.75″ depth when extended.",
+    },
     imageUrl: unsplash("1573170384001-5178b202b405"),
     mount: "floor",
   }),
@@ -500,11 +545,19 @@ export const CATALOG: CatalogItem[] = [
     name: "Vidja Floor Lamp, White",
     brand: "IKEA",
     category: "lighting",
-    price: 60,
-    widthInches: 14,
-    depthInches: 14,
+    price: 69.99,
+    widthInches: 7,
+    depthInches: 7,
     styles: ["Kyoto Minimal", "Soft Nordic", "Sunlit Botanical"],
     materialNote: "A tall rice-paper-white column that turns a bare corner into soft daylight.",
+    affiliateUrl: "https://www.ikea.com/us/en/p/vidja-floor-lamp-white-10309206/",
+    retail: {
+      provenance: "Exact Item",
+      retailer: "IKEA",
+      heightInches: 54,
+      mountRequirement: "Freestanding",
+      installationNote: "Six E12 light bulbs sold separately.",
+    },
     imageUrl: unsplash("1792732639794-4cf2abfbfc47"),
     mount: "floor",
     tall: true,
@@ -622,11 +675,19 @@ export const CATALOG: CatalogItem[] = [
     name: "Lohals Jute Rug, 5'3\" × 7'7\"",
     brand: "IKEA",
     category: "rug",
-    price: 99,
+    price: 129.99,
     widthInches: 63,
     depthInches: 91,
     styles: ["Kyoto Minimal", "Sunlit Botanical"],
     materialNote: "Flatwoven natural jute that crackles slightly underfoot and smells faintly of rope.",
+    affiliateUrl: "https://www.ikea.com/us/en/p/lohals-rug-flatwoven-natural-50277393/",
+    retail: {
+      provenance: "Exact Item",
+      retailer: "IKEA",
+      heightInches: 0.5,
+      mountRequirement: "No-Drill",
+      installationNote: "IKEA specifies an anti-slip rug underlay, sold separately.",
+    },
     imageUrl: unsplash("1793788702542-03466b65e99c"),
     mount: "underlay",
   }),
@@ -725,14 +786,22 @@ export const CATALOG: CatalogItem[] = [
   }),
   item({
     id: "storage-ikea-kallax-2x4",
-    name: "Kallax Shelf Unit 2×4, White Stained Oak",
+    name: "Kallax Shelf Unit 2×4, White Stained Oak Effect",
     brand: "IKEA",
     category: "storage",
-    price: 90,
-    widthInches: 30,
-    depthInches: 15,
+    price: 79.99,
+    widthInches: 30.125,
+    depthInches: 15.375,
     styles: ["Soft Nordic", "Sunlit Botanical", "Industrial Loft"],
     materialNote: "A grid of deep cubes that holds a record collection or a jungle of trailing pothos.",
+    affiliateUrl: "https://www.ikea.com/us/en/p/kallax-shelf-unit-white-stained-oak-effect-00637289/",
+    retail: {
+      provenance: "Exact Item",
+      retailer: "IKEA",
+      heightInches: 57.625,
+      mountRequirement: "Freestanding",
+      installationNote: "Wall anchoring required by IKEA.",
+    },
     imageUrl: unsplash("1761330439863-c5054148d0c1"),
     mount: "floor",
     tall: true,
@@ -821,14 +890,22 @@ export const CATALOG: CatalogItem[] = [
   /* ─────────────────────────── Tech & decor ─────────────────────────── */
   item({
     id: "tech_decor-thesill-snake-plant",
-    name: "Snake Plant Laurentii, Small",
+    name: "Snake Plant Laurentii, Small in Black Hyde Planter",
     brand: "The Sill",
     category: "tech_decor",
-    price: 59,
-    widthInches: 12,
-    depthInches: 12,
+    price: 39,
+    widthInches: 5,
+    depthInches: 5,
     styles: ["Sunlit Botanical", "Soft Nordic", "Kyoto Minimal"],
-    materialNote: "Upright striped blades in a matte ceramic planter, nearly impossible to neglect.",
+    materialNote: "Upright variegated leaves in a black ceramic planter.",
+    affiliateUrl: "https://www.thesill.com/products/snake-plant-laurentii?variant=43094478422121",
+    retail: {
+      provenance: "Exact Item",
+      retailer: "The Sill",
+      heightInches: [8, 16],
+      mountRequirement: "Freestanding",
+      installationNote: "The 5″ footprint is the planter diameter. Plant size varies.",
+    },
     imageUrl: unsplash("1593482892540-73c9199d8949"),
     mount: "floor",
   }),
@@ -975,3 +1052,19 @@ export const itemsForStyle = (style: Style) => CATALOG.filter((i) => i.styles.in
 
 /** Every catalog item by id, for share links and the My Room drawer. */
 export const CATALOG_INDEX: Record<string, CatalogItem> = Object.fromEntries(CATALOG.map((i) => [i.id, i]));
+
+/** Compact bedroom and desk editorial plan, using verified US retailer listings. */
+const PILOT_IDS = [
+  "desk-ikea-trotten",
+  "seating-ikea-markus",
+  "bed_sofa-ikea-hemnes-daybed",
+  "storage-ikea-kallax-2x4",
+  "rug-ikea-lohals",
+  "lighting-ikea-vidja",
+  "tech_decor-thesill-snake-plant",
+];
+
+export const pilotRoomHref = () => {
+  const subtotal = PILOT_IDS.reduce((sum, id) => sum + CATALOG_INDEX[id]!.price, 0);
+  return `/?${new URLSearchParams({ items: PILOT_IDS.join(","), b: String(Math.ceil(subtotal)) })}#architect`;
+};
