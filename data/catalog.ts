@@ -972,3 +972,6 @@ export const CATALOG_BY_ID: ReadonlyMap<string, CatalogItem> = new Map(
 export const catalogItem = (id: string) => CATALOG_BY_ID.get(id);
 
 export const itemsForStyle = (style: Style) => CATALOG.filter((i) => i.styles.includes(style));
+
+/** Every catalog item by id, for share links and the My Room drawer. */
+export const CATALOG_INDEX: Record<string, CatalogItem> = Object.fromEntries(CATALOG.map((i) => [i.id, i]));

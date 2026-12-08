@@ -20,6 +20,7 @@
 
 import {
   CATALOG,
+  CATALOG_INDEX,
   type CatalogCategory,
   type CatalogItem,
   type Style,
@@ -52,6 +53,12 @@ export interface RoomSpec {
   seed?: number;
   /** Item ids to keep when shuffling. Each is used for its own category first. */
   lockedIds?: string[];
+  /**
+   * Places exactly these items, in slot order, and nothing else: no budget or
+   * style filter. Used by share links and the budget optimizer so the same list
+   * always lands on the same plan.
+   */
+  exactIds?: string[];
 }
 
 export interface Rect {
@@ -525,7 +532,26 @@ export function generateRoom(spec: RoomSpec): RoomLayout {
   const cheapest = (cat: CatalogCategory) =>
     Math.min(...styled.filter((i) => i.category === cat && !used.has(i.id)).map((i) => i.price));
 
+  const exact = spec.exactIds
+    ? spec.exactIds.map((id) => CATALOG_INDEX[id]).filter((i): i is CatalogItem => Boolean(i))
+    : null;
+
   SLOTS.forEach((slot, idx) => {
+    if (exact) {
+      const wanted = exact.filter((i) => i.category === slot.category && !used.has(i.id));
+      if (wanted.length === 0) return;
+      for (const item of wanted) {
+        const p = place(ctx, item);
+        if (p) {
+          ctx.placed.push(p);
+          used.add(item.id);
+          remaining -= item.price;
+          return;
+        }
+      }
+      skipped.push({ category: slot.category, reason: wanted.every((i) => i.mount === "surface") ? "no_surface" : "space" });
+      return;
+    }
     const later = SLOTS.slice(idx + 1);
     const weightLeft = SLOTS.slice(idx).reduce((s, x) => s + x.weight, 0);
     // Hold back enough for the required slots still to come.

@@ -11,8 +11,11 @@ import {
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { STYLES, type CatalogCategory, type CatalogItem, type Style } from "@/data/catalog";
+import { CATALOG_INDEX, STYLES, type CatalogCategory, type CatalogItem, type Style } from "@/data/catalog";
+import type { Swap } from "@/lib/budgetOptimizer";
 import { money } from "@/lib/format";
+import { BLUEPRINT_KEYS, decodeBlueprint, encodeBlueprint } from "@/lib/roomBlueprint";
+import { catalogPhoto } from "@/lib/roomItems";
 import {
   formatFeetInches,
   generateRoom,
@@ -21,6 +24,9 @@ import {
   type PlacedItem,
   type Wall,
 } from "@/lib/roomEngine";
+import { BudgetOptimizer } from "./BudgetOptimizer";
+import { Photo } from "./Photo";
+import { useRoom } from "./RoomProvider";
 
 /* ───────────────────────────── Constants ───────────────────────────── */
 
@@ -162,14 +168,14 @@ function Thumb({ item, index }: { item: CatalogItem; index: number }) {
 
   if (failed) {
     return (
-      <div
+      <span
         data-thumb-fallback
         aria-hidden
         className="flex size-16 shrink-0 flex-col justify-between rounded-[3px] border border-line bg-surface p-1.5"
       >
         <span className="font-mono text-[9px] leading-none text-muted tabular-nums">No. {String(index).padStart(2, "0")}</span>
         <span className="font-serif text-[15px] leading-[0.9] tracking-[-0.02em] italic">{CATEGORY_LABEL[item.category]}</span>
-      </div>
+      </span>
     );
   }
   return (
@@ -243,14 +249,20 @@ function Furniture({
   p,
   n,
   lit,
+  selected,
+  saved,
   px,
   onHover,
+  onSelect,
 }: {
   p: PlacedItem;
   n: number;
   lit: boolean;
+  selected: boolean;
+  saved: boolean;
   px: (n: number) => number;
   onHover: (id: string | null) => void;
+  onSelect: (id: string) => void;
 }) {
   const { item } = p;
   const round = item.category === "lighting" || (item.category === "tech_decor" && item.mount === "floor");
@@ -272,6 +284,20 @@ function Furniture({
       style={{ transformBox: "fill-box", transformOrigin: "center" }}
       onPointerEnter={(e) => e.pointerType === "mouse" && onHover(item.id)}
       onPointerLeave={(e) => e.pointerType === "mouse" && onHover(null)}
+      onClick={() => onSelect(item.id)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onSelect(item.id);
+        }
+      }}
+      onFocus={() => onHover(item.id)}
+      onBlur={() => onHover(null)}
+      role="button"
+      tabIndex={0}
+      aria-pressed={selected}
+      aria-label={`${n}. ${item.brand} ${item.name}, ${money(item.price)}${saved ? ", in My Room" : ""}. Open its card.`}
+      className="cursor-pointer outline-none"
     >
       <title>{`${item.brand} ${item.name}, ${money(item.price)}`}</title>
       {round ? (
@@ -308,14 +334,17 @@ function Furniture({
         />
       )}
       <motion.g initial={false} animate={{ x: p.x + p.w / 2, y: p.y + p.h / 2 }} transition={SPRING}>
-        <circle r={tagR} className={lit ? "fill-accent" : "fill-ink"} />
+        {selected && (
+          <circle r={tagR + px(4)} className="fill-none stroke-accent" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+        )}
+        <circle r={tagR} className={lit || selected ? "fill-accent" : "fill-ink"} />
         <text
           textAnchor="middle"
           dominantBaseline="central"
           className="fill-canvas font-mono"
           style={{ fontSize: px(surface || small ? 8 : 10) }}
         >
-          {n}
+          {saved ? "✓" : n}
         </text>
       </motion.g>
     </motion.g>
@@ -402,6 +431,13 @@ export function RoomArchitect() {
   const [budget, setBudget] = useState<number>(1800);
   const [seed, setSeed] = useState(0);
   const [hover, setHover] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  /** Exact pieces to place (from the optimizer or a shared link). Null lets the engine choose. */
+  const [pinned, setPinned] = useState<string[] | null>(null);
+  const [fromLink, setFromLink] = useState(false);
+  const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
+  const room = useRoom();
+  const sectionRef = useRef<HTMLElement>(null);
   const [drag, setDrag] = useState<DragKind | null>(null);
   const [scale, setScale] = useState(2);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -442,9 +478,124 @@ export function RoomArchitect() {
         style,
         budget,
         seed,
+        exactIds: pinned ?? undefined,
       }),
-    [widthFt, lengthFt, openings, style, budget, seed],
+    [widthFt, lengthFt, openings, style, budget, seed, pinned],
   );
+
+  /* ── Shared blueprint links ── */
+
+  // Open a ?w=&l=&style=&items= link exactly as it was sent, then tidy the address bar.
+  useEffect(() => {
+    const bp = decodeBlueprint(window.location.search);
+    if (!bp) return;
+    const w = snapFt(bp.widthFt ?? 12);
+    const l = snapFt(bp.lengthFt ?? 14.5);
+    const st = bp.style ?? "Any";
+    const budgetOpt = BUDGET_OPTIONS.find((o) => o.value >= (bp.budget ?? 1800)) ?? BUDGET_OPTIONS[BUDGET_OPTIONS.length - 1]!;
+    const sd = bp.seed ?? 0;
+    const d = bp.door ?? { wall: "south" as const, offset: 18 };
+    const wn = bp.win ?? { wall: "north" as const, offset: 50 };
+    setWidthFt(w);
+    setLengthFt(l);
+    setDoor(d);
+    setWin(wn);
+    setStyle(st);
+    setBudget(budgetOpt.value);
+    setSeed(sd);
+    if (bp.items) {
+      // If the engine would pick the same pieces anyway, let it; otherwise place the list exactly.
+      const Wi = Math.round(w * 12);
+      const Li = Math.round(l * 12);
+      const dO: Opening = { ...seat(d, DOOR_WIDTH, Wi, Li), kind: "door", swing: "in" };
+      const wO: Opening = { ...seat(wn, WINDOW_WIDTH, Wi, Li, dO), kind: "window" };
+      const base = generateRoom({ widthFt: w, lengthFt: l, openings: [dO, wO], style: st, budget: budgetOpt.value, seed: sd });
+      const same = base.placed.map((p) => p.item.id).join(",") === bp.items.join(",");
+      setPinned(same ? null : bp.items);
+    }
+    setFromLink(true);
+    const params = new URLSearchParams(window.location.search);
+    BLUEPRINT_KEYS.forEach((k) => params.delete(k));
+    const qs = params.toString();
+    window.history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}#architect`);
+    window.setTimeout(() => document.getElementById("architect")?.scrollIntoView({ behavior: "smooth" }), 400);
+  }, []);
+
+  const placedIds = layout.placed.map((p) => p.item.id);
+
+  const roomLink = () => {
+    const params = encodeBlueprint({
+      widthFt,
+      lengthFt,
+      door: { wall: openings.door.wall, offset: openings.door.offsetInches },
+      win: { wall: openings.window.wall, offset: openings.window.offsetInches },
+      style,
+      budget,
+      items: placedIds,
+      seed,
+    });
+    return `${window.location.origin}${window.location.pathname}?${params.toString()}#architect`;
+  };
+
+  const copyRoomLink = async () => {
+    try {
+      await navigator.clipboard.writeText(roomLink());
+      setCopied("copied");
+    } catch {
+      setCopied("failed");
+    }
+  };
+
+  useEffect(() => {
+    if (copied === "idle") return;
+    const t = window.setTimeout(() => setCopied("idle"), 2400);
+    return () => window.clearTimeout(t);
+  }, [copied]);
+
+  /* ── Choosing pieces ── */
+
+  const changeStyle = (s: Style | "Any") => {
+    setStyle(s);
+    setPinned(null);
+  };
+  const changeBudget = (b: number) => {
+    setBudget(b);
+    setPinned(null);
+  };
+  const applySwaps = (swaps: Swap[]) => {
+    const map = new Map(swaps.map((s) => [s.from.id, s.to.id]));
+    setPinned(placedIds.map((id) => map.get(id) ?? id));
+    // Pieces already in My Room follow their cheaper stand-ins.
+    swaps.forEach((s) => room.isSaved(s.from.id) && room.replace(s.from.id, s.to.id));
+    if (selected && map.has(selected)) setSelected(map.get(selected) ?? null);
+  };
+
+  const allSaved = placedIds.length > 0 && placedIds.every((id) => room.isSaved(id));
+  const unsavedCount = placedIds.filter((id) => !room.isSaved(id)).length;
+  const selectedItem = selected ? CATALOG_INDEX[selected] : undefined;
+  const selectedIndex = selected ? placedIds.indexOf(selected) : -1;
+
+  // The card belongs to a piece on the plan: drop it when the piece leaves.
+  useEffect(() => {
+    if (selected && !placedIds.includes(selected)) setSelected(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout]);
+
+  // Escape closes the card; so does scrolling the architect out of view.
+  useEffect(() => {
+    if (!selected) return;
+    const onKey = (e: globalThis.KeyboardEvent) => e.key === "Escape" && setSelected(null);
+    window.addEventListener("keydown", onKey);
+    const el = sectionRef.current;
+    const io = el
+      ? new IntersectionObserver(([entry]) => entry && !entry.isIntersecting && setSelected(null))
+      : null;
+    if (el && io) io.observe(el);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      io?.disconnect();
+    };
+  }, [selected]);
 
   /* ── Pointer dragging ── */
 
@@ -630,6 +781,7 @@ export function RoomArchitect() {
 
   return (
     <section
+      ref={sectionRef}
       id="architect"
       aria-labelledby="architect-title"
       className="relative mx-auto max-w-[1440px] scroll-mt-20 px-4 pb-28 sm:px-8 lg:pb-36"
@@ -669,15 +821,18 @@ export function RoomArchitect() {
               label="Style"
               options={[{ value: "Any" as const, label: "Any" }, ...STYLES.map((s) => ({ value: s, label: s }))]}
               value={style}
-              onChange={setStyle}
+              onChange={changeStyle}
             />
-            <Chips group="budget" label="Budget ceiling" options={BUDGET_OPTIONS} value={budget} onChange={setBudget} />
+            <Chips group="budget" label="Budget ceiling" options={BUDGET_OPTIONS} value={budget} onChange={changeBudget} />
           </div>
 
           <div className="mt-8 flex flex-wrap items-center gap-3">
             <motion.button
               type="button"
-              onClick={() => setSeed((s) => nextSeed(s))}
+              onClick={() => {
+                setSeed((s) => nextSeed(s));
+                setPinned(null);
+              }}
               whileTap={{ scale: 0.95 }}
               className="group flex h-11 items-center gap-2 rounded-full bg-ink px-5 text-[13.5px] font-semibold text-canvas transition-transform duration-200 hover:-translate-y-px"
             >
@@ -693,10 +848,13 @@ export function RoomArchitect() {
                 ↻
               </motion.span>
             </motion.button>
-            {seed !== 0 && (
+            {(seed !== 0 || pinned) && (
               <button
                 type="button"
-                onClick={() => setSeed(0)}
+                onClick={() => {
+                  setSeed(0);
+                  setPinned(null);
+                }}
                 className="h-11 rounded-full border border-line px-4 text-[13px] text-muted transition-colors duration-200 hover:border-ink hover:text-ink"
               >
                 Back to the editor&rsquo;s pick
@@ -827,7 +985,17 @@ export function RoomArchitect() {
                   .map((p, i) => ({ p, n: i + 1 }))
                   .sort((a, b) => order(a.p) - order(b.p))
                   .map(({ p, n }) => (
-                    <Furniture key={p.item.id} p={p} n={n} lit={hover === p.item.id} px={px} onHover={setHover} />
+                    <Furniture
+                      key={p.item.id}
+                      p={p}
+                      n={n}
+                      lit={hover === p.item.id}
+                      selected={selected === p.item.id}
+                      saved={room.isSaved(p.item.id)}
+                      px={px}
+                      onHover={setHover}
+                      onSelect={(id) => setSelected((cur) => (cur === id ? null : id))}
+                    />
                   ))}
               </AnimatePresence>
 
@@ -1094,10 +1262,13 @@ export function RoomArchitect() {
 
       {/* Placed pieces */}
       <div className="mt-14 grid grid-cols-[minmax(0,1fr)] gap-10 lg:mt-20 lg:grid-cols-12 lg:gap-12">
-        <div className="lg:col-span-3">
+        <div className="lg:col-span-4">
           <h3 className="font-serif text-[clamp(2.2rem,3.6vw,3.2rem)] leading-[0.92] tracking-[-0.03em]">
             On the plan
           </h3>
+          {fromLink && (
+            <p className="mt-3 font-mono text-[12px] text-muted">Opened from a shared room link.</p>
+          )}
           <dl className="mt-6 grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 font-mono text-[13px] tabular-nums">
             <dt className="text-muted">Total</dt>
             <dd className="text-right text-[18px]">{money(layout.total)}</dd>
@@ -1113,58 +1284,167 @@ export function RoomArchitect() {
               ))}
             </ul>
           )}
+
+          <div className="mt-7 grid gap-2">
+            <motion.button
+              type="button"
+              data-add-room
+              disabled={placedIds.length === 0}
+              onClick={() => (allSaved ? room.setDrawerOpen(true) : room.addMany(placedIds))}
+              whileTap={{ scale: 0.97 }}
+              className={`relative flex h-12 items-center justify-center overflow-hidden rounded-full px-5 text-[14px] font-semibold transition-colors duration-200 disabled:opacity-40 ${
+                allSaved ? "border border-accent text-accent" : "bg-accent text-[#F5F2EB] hover:brightness-110"
+              }`}
+            >
+              <AnimatePresence mode="popLayout" initial={false}>
+                <motion.span
+                  key={allSaved ? "in" : `add-${unsavedCount}`}
+                  initial={{ y: 18, opacity: 0 }}
+                  animate={{ y: 0, opacity: 1 }}
+                  exit={{ y: -18, opacity: 0 }}
+                  transition={{ type: "spring", stiffness: 500, damping: 30 }}
+                >
+                  {allSaved ? "✓ Entire room in My Room — open it" : "Add Entire Room to My Room"}
+                  {!allSaved && (
+                    <span className="ml-2 font-mono text-[12px] font-normal opacity-80 tabular-nums">
+                      {unsavedCount === placedIds.length ? placedIds.length : `+${unsavedCount}`}
+                    </span>
+                  )}
+                </motion.span>
+              </AnimatePresence>
+            </motion.button>
+            <button
+              type="button"
+              data-copy-room-link
+              onClick={copyRoomLink}
+              className="relative h-12 overflow-hidden rounded-full border border-ink px-5 text-[14px] font-semibold transition-colors duration-200 hover:bg-ink hover:text-canvas"
+            >
+              <AnimatePresence mode="popLayout" initial={false}>
+                <motion.span
+                  key={copied}
+                  className="block"
+                  initial={{ y: 18, opacity: 0 }}
+                  animate={{ y: 0, opacity: 1 }}
+                  exit={{ y: -18, opacity: 0 }}
+                >
+                  {copied === "copied"
+                    ? "Link copied. It opens this exact plan."
+                    : copied === "failed"
+                      ? "Couldn’t reach the clipboard"
+                      : "Copy Room Link"}
+                </motion.span>
+              </AnimatePresence>
+            </button>
+            <p className="text-[12.5px] leading-[1.6] text-muted">
+              The link carries the walls, door, window, style and every piece, so anyone who opens it gets this
+              floorplan and shopping list.
+            </p>
+          </div>
+
+          <div className="mt-9 border-t border-line pt-6">
+            <BudgetOptimizer
+              items={layout.placed.map((p) => p.item)}
+              options={{ style, sameFootprint: true }}
+              note={`Swaps pieces for cheaper ones in the same category${style === "Any" ? " and a shared style" : `, all ${style}`}, each inside its old footprint.`}
+              onApply={applySwaps}
+            />
+          </div>
         </div>
 
-        <ol data-architect-list className="border-t border-line lg:col-span-8 lg:col-start-5">
+        <ol data-architect-list className="self-start border-t border-line lg:col-span-8">
           <AnimatePresence initial={false}>
-            {layout.placed.map((p, i) => (
-              <motion.li
-                key={p.item.id}
-                layout
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, transition: { duration: 0.15 } }}
-                transition={SPRING}
-                onPointerEnter={(e) => e.pointerType === "mouse" && setHover(p.item.id)}
-                onPointerLeave={(e) => e.pointerType === "mouse" && setHover(null)}
-                className="relative flex items-center gap-4 border-b border-line py-3"
-              >
-                <motion.span
-                  aria-hidden
-                  className="absolute inset-y-0 -left-3 w-[3px] origin-top bg-accent"
-                  initial={false}
-                  animate={{ scaleY: hover === p.item.id ? 1 : 0 }}
-                />
-                <span className="w-6 shrink-0 font-mono text-[12px] text-muted tabular-nums">
-                  {String(i + 1).padStart(2, "0")}
-                </span>
-                <Thumb item={p.item} index={i + 1} />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[14.5px]">
-                    <span className="font-semibold">{p.item.brand}</span>{" "}
-                    <span className="text-muted">{p.item.name}</span>
-                  </p>
-                  <p className="mt-0.5 font-mono text-[11.5px] text-muted tabular-nums">
-                    {CATEGORY_LABEL[p.item.category]} · {p.item.widthInches}″ × {p.item.depthInches}″
-                    {p.onTopOf ? " · on top" : ""}
-                  </p>
-                </div>
-                <span className="font-mono text-[13px] tabular-nums">{money(p.item.price)}</span>
-                <a
-                  href={p.item.affiliateUrl}
-                  target="_blank"
-                  rel="noopener noreferrer sponsored"
-                  aria-label={`Shop ${p.item.brand} ${p.item.name}, opens in a new tab`}
-                  className="grid h-11 shrink-0 place-items-center rounded-full border border-line px-3 text-[12.5px] font-medium transition-colors duration-200 hover:border-ink max-sm:w-11 max-sm:px-0"
+            {layout.placed.map((p, i) => {
+              const isSaved = room.isSaved(p.item.id);
+              return (
+                <motion.li
+                  key={p.item.id}
+                  layout
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, transition: { duration: 0.15 } }}
+                  transition={SPRING}
+                  onPointerEnter={(e) => e.pointerType === "mouse" && setHover(p.item.id)}
+                  onPointerLeave={(e) => e.pointerType === "mouse" && setHover(null)}
+                  className="relative flex items-center gap-3 border-b border-line py-3 sm:gap-4"
                 >
-                  <span className="max-sm:hidden">Shop ↗</span>
-                  <span aria-hidden className="sm:hidden">↗</span>
-                </a>
-              </motion.li>
-            ))}
+                  <motion.span
+                    aria-hidden
+                    className="absolute inset-y-0 -left-3 w-[3px] origin-top bg-accent"
+                    initial={false}
+                    animate={{ scaleY: hover === p.item.id || selected === p.item.id ? 1 : 0 }}
+                  />
+                  <span className="w-6 shrink-0 font-mono text-[12px] text-muted tabular-nums max-sm:hidden">
+                    {String(i + 1).padStart(2, "0")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelected((cur) => (cur === p.item.id ? null : p.item.id))}
+                    aria-pressed={selected === p.item.id}
+                    aria-label={`Inspect ${p.item.brand} ${p.item.name}`}
+                    className="flex min-w-0 flex-1 items-center gap-3 rounded-[3px] text-left sm:gap-4"
+                  >
+                    <Thumb item={p.item} index={i + 1} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[14.5px]">
+                        <span className="font-semibold">{p.item.brand}</span>{" "}
+                        <span className="text-muted">{p.item.name}</span>
+                      </span>
+                      <span className="mt-0.5 block truncate font-mono text-[11.5px] text-muted tabular-nums">
+                        {money(p.item.price)} · {CATEGORY_LABEL[p.item.category]}
+                        <span className="max-sm:hidden">
+                          {" "}
+                          · {p.item.widthInches}″ × {p.item.depthInches}″{p.onTopOf ? " · on top" : ""}
+                        </span>
+                      </span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => room.toggleSaved(p.item.id)}
+                    aria-pressed={isSaved}
+                    aria-label={isSaved ? `Remove ${p.item.name} from My Room` : `Add ${p.item.name} to My Room`}
+                    className={`grid size-11 shrink-0 place-items-center rounded-full border text-[16px] transition-colors duration-200 ${
+                      isSaved ? "border-accent bg-accent text-[#F5F2EB]" : "border-line hover:border-accent hover:text-accent"
+                    }`}
+                  >
+                    <motion.span
+                      key={isSaved ? "y" : "n"}
+                      initial={{ scale: 0.4, rotate: -90 }}
+                      animate={{ scale: 1, rotate: 0 }}
+                      transition={{ type: "spring", stiffness: 520, damping: 24 }}
+                    >
+                      {isSaved ? "✓" : "+"}
+                    </motion.span>
+                  </button>
+                  <a
+                    href={p.item.affiliateUrl}
+                    target="_blank"
+                    rel="noopener noreferrer sponsored"
+                    aria-label={`Shop ${p.item.brand} ${p.item.name}, opens in a new tab`}
+                    className="grid h-11 shrink-0 place-items-center rounded-full border border-line px-3 text-[12.5px] font-medium transition-colors duration-200 hover:border-ink max-sm:w-11 max-sm:px-0"
+                  >
+                    <span className="max-sm:hidden">Shop ↗</span>
+                    <span aria-hidden className="sm:hidden">↗</span>
+                  </a>
+                </motion.li>
+              );
+            })}
           </AnimatePresence>
         </ol>
       </div>
+
+      <AnimatePresence>
+        {selectedItem && (
+          <Inspector
+            key="inspector"
+            item={selectedItem}
+            index={selectedIndex + 1}
+            saved={room.isSaved(selectedItem.id)}
+            onToggle={() => room.toggleSaved(selectedItem.id)}
+            onClose={() => setSelected(null)}
+          />
+        )}
+      </AnimatePresence>
     </section>
   );
 }
@@ -1175,4 +1455,100 @@ function order(p: PlacedItem) {
   if (p.item.mount === "surface") return 3;
   if (p.item.mount === "tuck") return 2;
   return 1;
+}
+
+/* ───────────────────────────── Item card ───────────────────────────── */
+
+/** The spec card for a piece picked on the plan or in the list. Pinned to the viewport's lower right. */
+function Inspector({
+  item,
+  index,
+  saved,
+  onToggle,
+  onClose,
+}: {
+  item: CatalogItem;
+  index: number;
+  saved: boolean;
+  onToggle: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <motion.div
+      role="dialog"
+      aria-label={`${item.brand} ${item.name}`}
+      data-architect-card={item.id}
+      initial={{ opacity: 0, y: 28, scale: 0.96, filter: "blur(6px)" }}
+      animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
+      exit={{ opacity: 0, y: 20, scale: 0.97, transition: { duration: 0.18 } }}
+      transition={{ type: "spring", stiffness: 420, damping: 32 }}
+      className="fixed right-3 bottom-3 left-3 z-[70] max-h-[calc(100svh-96px)] overflow-y-auto rounded-[18px] border border-glass-edge bg-glass p-4 text-ink shadow-lift backdrop-blur-2xl backdrop-saturate-150 sm:right-6 sm:bottom-6 sm:left-auto sm:w-[360px] sm:p-5"
+    >
+      <div className="flex gap-4">
+        <motion.span
+          key={item.id}
+          initial={{ opacity: 0, scale: 1.06 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: 0.6, ease: EASE }}
+          className="relative h-[120px] w-[96px] shrink-0 overflow-hidden rounded-[3px] bg-surface"
+        >
+          <Photo src={catalogPhoto(item, 240)} label={CATEGORY_LABEL[item.category]} className="absolute inset-0 h-full w-full !text-[17px]" />
+        </motion.span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline justify-between gap-3">
+            <p className="truncate text-[13px] font-semibold tracking-tight">{item.brand}</p>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close card"
+              className="-mt-1 -mr-1 grid size-9 shrink-0 place-items-center rounded-full border border-line text-[16px] transition-colors duration-200 hover:border-ink"
+            >
+              ×
+            </button>
+          </div>
+          <p className="font-mono text-[11px] text-muted tabular-nums">
+            No. {String(index).padStart(2, "0")} · {CATEGORY_LABEL[item.category]}
+          </p>
+          <h3 className="mt-1.5 font-serif text-[24px] leading-[1.02] tracking-[-0.015em]">{item.name}</h3>
+        </div>
+      </div>
+      <p className="mt-3 text-[13.5px] leading-[1.6] text-muted">{item.materialNote}</p>
+      <div className="mt-3 flex items-baseline justify-between">
+        <p className="font-mono text-[22px] font-medium tracking-tight tabular-nums">{money(item.price)}</p>
+        <p className="font-mono text-[11px] text-muted tabular-nums">
+          {item.widthInches}″ × {item.depthInches}″
+        </p>
+      </div>
+      <div className="mt-4 grid gap-2">
+        <motion.button
+          type="button"
+          onClick={onToggle}
+          whileTap={{ scale: 0.96 }}
+          className={`relative flex h-11 items-center justify-center overflow-hidden rounded-full text-[14px] font-semibold transition-colors duration-200 ${
+            saved ? "border border-accent bg-transparent text-accent" : "bg-accent text-[#F5F2EB] hover:brightness-110"
+          }`}
+        >
+          <AnimatePresence mode="popLayout" initial={false}>
+            <motion.span
+              key={saved ? "saved" : "add"}
+              initial={{ y: 18, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: -18, opacity: 0 }}
+              transition={{ type: "spring", stiffness: 500, damping: 30 }}
+            >
+              {saved ? "✓ In My Room — remove" : "+ Add to My Room"}
+            </motion.span>
+          </AnimatePresence>
+        </motion.button>
+        <a
+          href={item.affiliateUrl}
+          target="_blank"
+          rel="noopener noreferrer sponsored"
+          className="flex h-11 items-center justify-center rounded-full border border-line text-[14px] font-medium transition-colors duration-200 hover:border-ink hover:bg-ink hover:text-canvas"
+        >
+          Shop at {item.brand} ↗
+        </a>
+      </div>
+    </motion.div>
+  );
 }

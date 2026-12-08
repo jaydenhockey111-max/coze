@@ -30,7 +30,7 @@ export interface Product {
   category: Category;
   /** One sentence, design-magazine voice, about material and feel. */
   note: string;
-  /** Affiliate placeholder. Swap for the real tracked link before launch. */
+  /** Outbound shop link (Amazon search for the exact product). */
   href: string;
   /** Pin position as a percentage of the 4:5 photo crop. Kept within 15–85. */
   x: number;
@@ -52,7 +52,9 @@ export interface Setup {
   products: Product[];
 }
 
-const go = (id: string) => `https://coze.studio/go/${id}?ref=issue-01`;
+/** Outbound Amazon search for the exact product. Opens in a new tab. */
+const shopUrl = (brand: string, name: string) =>
+  `https://www.amazon.com/s?${new URLSearchParams({ k: `${brand} ${name}` })}`;
 
 /** Builds an Unsplash URL cropped to 4:5 so pin coordinates always line up. */
 export function photoUrl(photo: string, width: number) {
@@ -67,7 +69,7 @@ function p(
   rest: Omit<Product, "id" | "href">,
 ): Product {
   const id = `${setupId}-${slug}`;
-  return { id, href: go(id), ...rest };
+  return { id, href: shopUrl(rest.brand, rest.name), ...rest };
 }
 
 export const SETUPS: Setup[] = [

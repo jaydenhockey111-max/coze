@@ -2,8 +2,8 @@
 
 import { AnimatePresence, motion, useMotionValueEvent, useScroll } from "framer-motion";
 import { useState } from "react";
-import { PRODUCT_INDEX } from "@/data/setups";
 import { money } from "@/lib/format";
+import { priceOf } from "@/lib/roomItems";
 import { LightSwitch } from "./LightSwitch";
 import { useRoom } from "./RoomProvider";
 
@@ -13,7 +13,7 @@ export function Header() {
   const [scrolled, setScrolled] = useState(false);
   useMotionValueEvent(scrollY, "change", (y) => setScrolled(y > 24));
 
-  const total = saved.reduce((sum, id) => sum + (PRODUCT_INDEX[id]?.product.price ?? 0), 0);
+  const total = saved.reduce((sum, id) => sum + priceOf(id), 0);
 
   return (
     <header className="sticky top-0 z-50">

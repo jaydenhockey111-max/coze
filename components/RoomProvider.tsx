@@ -9,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { PRODUCT_INDEX } from "@/data/setups";
+import { isRoomItemId } from "@/lib/roomItems";
 
 export type Lighting = "morning" | "night";
 
@@ -23,6 +23,10 @@ interface RoomState {
   isSaved: (id: string) => boolean;
   toggleSaved: (id: string) => void;
   add: (id: string) => void;
+  /** Adds several ids at once, keeping their order. */
+  addMany: (ids: string[]) => void;
+  /** Swaps one saved id for another in place (budget optimizer). */
+  replace: (from: string, to: string) => void;
   remove: (id: string) => void;
   toggleChecked: (id: string) => void;
   clear: () => void;
@@ -37,7 +41,7 @@ const STORAGE_KEY = "coze.room.v1";
 
 function validIds(ids: unknown): string[] {
   if (!Array.isArray(ids)) return [];
-  return ids.filter((id): id is string => typeof id === "string" && id in PRODUCT_INDEX);
+  return ids.filter((id): id is string => typeof id === "string" && isRoomItemId(id));
 }
 
 export function RoomProvider({ children }: { children: ReactNode }) {
@@ -96,6 +100,23 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     setLastAdded(id);
   }, []);
 
+  const addMany = useCallback((ids: string[]) => {
+    const valid = ids.filter(isRoomItemId);
+    if (!valid.length) return;
+    setSaved((s) => [...s, ...valid.filter((id, i) => !s.includes(id) && valid.indexOf(id) === i)]);
+    setLastAdded(valid.join(","));
+  }, []);
+
+  const replace = useCallback((from: string, to: string) => {
+    if (!isRoomItemId(to)) return;
+    setSaved((s) => {
+      if (!s.includes(from)) return s;
+      const next = s.map((x) => (x === from ? to : x));
+      return next.filter((x, i) => next.indexOf(x) === i);
+    });
+    setChecked((c) => c.filter((x) => x !== from));
+  }, []);
+
   const remove = useCallback((id: string) => {
     setSaved((s) => s.filter((x) => x !== id));
     setChecked((c) => c.filter((x) => x !== id));
@@ -111,6 +132,8 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       isSaved: (id) => saved.includes(id),
       toggleSaved: (id) => (saved.includes(id) ? remove(id) : add(id)),
       add,
+      addMany,
+      replace,
       remove,
       toggleChecked: (id) =>
         setChecked((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id])),
@@ -128,7 +151,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         return url.toString();
       },
     }),
-    [saved, checked, lighting, drawerOpen, lastAdded, add, remove],
+    [saved, checked, lighting, drawerOpen, lastAdded, add, addMany, replace, remove],
   );
 
   return <RoomContext.Provider value={value}>{children}</RoomContext.Provider>;
