@@ -2,12 +2,20 @@
 
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { CatalogItem } from "@/data/catalog";
+import { catalogItem, STYLES, type CatalogItem, type Style } from "@/data/catalog";
+import { photoUrl, PRODUCT_INDEX } from "@/data/setups";
 import { money, receiptMoney } from "@/lib/format";
 import { resolveRoomItem, ZONE_LABEL, ZONES, type RoomItem } from "@/lib/roomItems";
 import { BudgetOptimizer } from "./BudgetOptimizer";
 import { Photo } from "./Photo";
+import { RoomCheckoutChecklist, type CheckoutItem } from "./RoomCheckoutChecklist";
 import { useRoom } from "./RoomProvider";
+import { ShareBlueprintModal, type BlueprintItem } from "./ShareBlueprintModal";
+
+const LOOKBOOK_CATALOG_MATCHES: Readonly<Record<string, string>> = {
+  "afterglow-rig-light-bar": "lighting-benq-screenbar-halo",
+  "afterglow-rig-keyboard": "tech_decor-keychron-q1-max",
+};
 
 type View = "moodboard" | "receipt";
 const VIEWS: { value: View; label: string }[] = [
@@ -40,7 +48,32 @@ export function ReceiptDrawer() {
   );
   const total = items.reduce((s, i) => s + i.price, 0);
   const rooms = new Set(items.map((i) => i.source)).size;
-  const boughtCount = items.filter((i) => checked.includes(i.id)).length;
+  const { checkoutItems, blueprintItems, roomStyle } = useMemo(() => {
+    const checkoutItems: CheckoutItem[] = [];
+    const blueprintItems: BlueprintItem[] = [];
+    const styleCounts = new Map<Style, number>();
+    for (const item of items) {
+      const { id, brand, name, price, catalog } = item;
+      const product = { id, brand, name, price };
+      const lookbook = PRODUCT_INDEX[id];
+      const matchId = LOOKBOOK_CATALOG_MATCHES[id];
+      const photoMatch = catalog ?? (matchId ? catalogItem(matchId) : undefined);
+      const query = new URLSearchParams({ k: `${brand} ${name}` });
+      checkoutItems.push({
+        ...product,
+        href: photoMatch?.affiliateUrl ?? `https://www.amazon.com/s?${query}`,
+      });
+      blueprintItems.push({
+        ...product,
+        imageUrl: photoMatch?.imageUrl ?? (lookbook ? photoUrl(lookbook.setup.photo, 1200) : item.image),
+        pin: !photoMatch && lookbook ? { x: lookbook.product.x, y: lookbook.product.y } : undefined,
+      });
+      const styles = catalog?.styles ?? (lookbook ? [lookbook.setup.mood] : []);
+      for (const style of styles) styleCounts.set(style, (styleCounts.get(style) ?? 0) + 1);
+    }
+    const roomStyle = [...styleCounts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? STYLES[0];
+    return { checkoutItems, blueprintItems, roomStyle };
+  }, [items]);
   const swappable = useMemo(
     () => items.map((i) => i.catalog).filter((c): c is CatalogItem => Boolean(c)),
     [items],
@@ -56,7 +89,9 @@ export function ReceiptDrawer() {
     closeRef.current?.focus();
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setDrawerOpen(false);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !document.querySelector("dialog:modal")) setDrawerOpen(false);
+    };
     window.addEventListener("keydown", onKey);
     return () => {
       document.body.style.overflow = prev;
@@ -260,6 +295,11 @@ export function ReceiptDrawer() {
                   ))}
                 </div>
                 <p className="mt-2 text-center text-[10.5px] opacity-60">Thank you for living well.</p>
+                {items.length > 0 && (
+                  <p className="mt-4 border-t border-dashed border-receipt-ink/40 pt-3 text-[11px]">
+                    COZE may earn a commission from qualifying purchases made through affiliate links.
+                  </p>
+                )}
               </motion.div>
               )}
 
@@ -287,6 +327,7 @@ export function ReceiptDrawer() {
                         </motion.span>
                       </AnimatePresence>
                     </button>
+                    <ShareBlueprintModal items={blueprintItems} suggestedStyle={roomStyle} total={total} />
                   </div>
 
                   {swappable.length > 0 && (
@@ -301,67 +342,14 @@ export function ReceiptDrawer() {
                     </div>
                   )}
 
-                  <section aria-labelledby="checklist-title" className="mt-9">
-                    <div className="flex items-baseline justify-between">
-                      <h3 id="checklist-title" className="font-serif text-[26px] leading-none tracking-[-0.015em]">
-                        Shopping checklist
-                      </h3>
-                      <p className="font-mono text-[12px] text-muted">
-                        {boughtCount} of {items.length} bought
-                      </p>
-                    </div>
-                    <div className="mt-3 h-[3px] overflow-hidden rounded-full bg-line">
-                      <motion.div
-                        className="h-full bg-accent"
-                        initial={false}
-                        animate={{ width: `${items.length ? (boughtCount / items.length) * 100 : 0}%` }}
-                      />
-                    </div>
-                    <ul className="mt-4">
-                      {items.map((product) => {
-                        const done = checked.includes(product.id);
-                        return (
-                          <li key={product.id} className="flex items-center gap-3 border-b border-line py-3">
-                            <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
-                              <input
-                                type="checkbox"
-                                checked={done}
-                                onChange={() => toggleChecked(product.id)}
-                                className="peer sr-only"
-                              />
-                              <span
-                                aria-hidden
-                                className={`grid size-5 shrink-0 place-items-center rounded-[5px] border text-[12px] peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent ${
-                                  done ? "border-accent bg-accent text-[#F5F2EB]" : "border-muted"
-                                }`}
-                              >
-                                {done ? "✓" : ""}
-                              </span>
-                              <span className={`min-w-0 truncate text-[14px] ${done ? "text-muted line-through" : ""}`}>
-                                {product.name}
-                              </span>
-                            </label>
-                            <span className="font-mono text-[12.5px] text-muted">{money(product.price)}</span>
-                            <a
-                              href={product.href}
-                              target="_blank"
-                              rel="noopener noreferrer sponsored"
-                              className="shrink-0 rounded-full border border-line px-3 py-1.5 text-[12px] font-medium transition-colors duration-200 hover:border-ink"
-                            >
-                              Shop at {product.brand} ↗
-                            </a>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                    <button
-                      type="button"
-                      onClick={clear}
-                      className="mt-5 text-[13px] text-muted underline decoration-dotted underline-offset-4 hover:text-ink"
-                    >
-                      Clear my room
-                    </button>
-                  </section>
+                  <RoomCheckoutChecklist items={checkoutItems} checked={checked} total={total} onToggle={toggleChecked} />
+                  <button
+                    type="button"
+                    onClick={clear}
+                    className="mt-3 min-h-11 text-[13px] text-muted underline decoration-dotted underline-offset-4 hover:text-ink"
+                  >
+                    Clear my room
+                  </button>
                 </>
               )}
             </div>
