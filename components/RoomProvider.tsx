@@ -37,7 +37,31 @@ interface RoomState {
 
 const RoomContext = createContext<RoomState | null>(null);
 
-const STORAGE_KEY = "coze.room.v1";
+const STORAGE_KEY = "talo.room.v1";
+/** Keys from before the TALO rebrand. Their saved rooms move to STORAGE_KEY on first load, then the old key goes. */
+const LEGACY_KEYS = ["coze.room.v1", "coze_room_v1", "coze.room", "coze_room"] as const;
+
+/** Reads the current room, or the first legacy one, and rewrites it under the new key. */
+function readStoredRoom(): string | null {
+  const current = window.localStorage.getItem(STORAGE_KEY);
+  if (current) {
+    LEGACY_KEYS.forEach((k) => window.localStorage.removeItem(k));
+    return current;
+  }
+  for (const key of LEGACY_KEYS) {
+    const old = window.localStorage.getItem(key);
+    if (!old) continue;
+    try {
+      JSON.parse(old);
+    } catch {
+      continue;
+    }
+    window.localStorage.setItem(STORAGE_KEY, old);
+    LEGACY_KEYS.forEach((k) => window.localStorage.removeItem(k));
+    return old;
+  }
+  return null;
+}
 
 function validIds(ids: unknown): string[] {
   if (!Array.isArray(ids)) return [];
@@ -57,7 +81,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     let nextSaved: string[] = [];
     let nextChecked: string[] = [];
     try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
+      const raw = readStoredRoom();
       if (raw) {
         const parsed = JSON.parse(raw) as { saved?: unknown; checked?: unknown; lighting?: unknown };
         nextSaved = validIds(parsed.saved);

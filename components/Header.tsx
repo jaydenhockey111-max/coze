@@ -18,19 +18,22 @@ export function Header() {
   return (
     <header className="sticky top-0 z-50">
       <motion.div
-        className="mx-auto flex h-[68px] max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-8"
+        className="mx-auto flex h-[64px] max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-8"
         animate={{ paddingTop: scrolled ? 0 : 6 }}
       >
         <motion.div
           aria-hidden
-          className="pointer-events-none absolute inset-0 -z-10 border-b border-line bg-glass backdrop-blur-xl"
+          className="pointer-events-none absolute inset-0 -z-10 border-b border-ink bg-glass backdrop-blur-xl"
           initial={false}
-          animate={{ opacity: scrolled ? 1 : 0 }}
+          animate={{ opacity: scrolled ? 1 : 0.0 }}
           transition={{ duration: 0.35 }}
         />
-        <a href="#top" className="flex items-baseline gap-3" aria-label="COZE, back to top">
-          <span className="font-serif text-[30px] leading-none tracking-[-0.03em]">COZE</span>
-          <span className="hidden font-mono text-[11px] text-muted sm:inline">Issue 01 / Winter 2026</span>
+        <a href="#top" className="flex items-baseline gap-3" aria-label="TALO, back to top">
+          <span className="font-serif text-[32px] leading-none tracking-[-0.04em]">TALO</span>
+          <span className="hidden border-l border-ink pl-3 font-mono text-[11px] leading-tight text-muted sm:inline">
+            Issue 01
+            <span className="block text-ink">Winter 2026</span>
+          </span>
         </a>
 
         <nav aria-label="Sections" className="hidden items-center gap-7 text-[13.5px] font-medium text-muted lg:flex">

@@ -1,6 +1,6 @@
-# COZE (coze.studio): house rules
+# TALO (talo.room): house rules
 
-COZE is a luxury editorial, shoppable lookbook of aesthetic workspaces, cozy bedrooms and minimalist creator studios. The art direction is **Warm Brutalist Editorial**: a printed interiors magazine you can shop from. Every change must keep that aesthetic. Read this file before touching UI.
+TALO is a luxury editorial, shoppable lookbook of aesthetic workspaces, cozy bedrooms and minimalist creator studios. The art direction is **Warm Brutalist Editorial**: a printed interiors magazine you can shop from. Every change must keep that aesthetic. Read this file before touching UI.
 
 ## Stack
 
@@ -40,7 +40,7 @@ Hard rules:
 | UI / body | `font-sans` (Plus Jakarta Sans Variable) | 13–16px. Body leading 1.65, measure ≤ 52ch. |
 | Prices / specs / meta | `font-mono` (JetBrains Mono Variable) | All prices, totals, counts, kelvin values, receipt text. Use `tabular-nums` in lists. |
 
-- Sentence case everywhere. No tracked-out ALL-CAPS eyebrows. The masthead wordmark `COZE` is the only all-caps word.
+- Sentence case everywhere. No tracked-out ALL-CAPS eyebrows. The masthead wordmark `TALO` and the specification sheet label `SPECIFICATION NO. 01` are the only all-caps text.
 - Italic serif is the one emphasis device for display text (for example "Spaces Worth *Living In*"). Don't add coloured words in headlines.
 - Serif story paragraphs (`text-[22px] leading-[1.4]`) are the editorial voice. Sans is for UI.
 
@@ -71,7 +71,7 @@ Hard rules:
 ## Data (`data/setups.ts`)
 
 - `Setup`: `id`, `title`, `dateline`, `mood` (one of `MOODS`), `budget` (one of `BUDGETS`), `photo` (Unsplash id after `photo-`), `story`, and 5–6 `products`.
-- `Product`: `id` (`${setupId}-${slug}`, used in share links, so never rename a live one), `brand`, `name`, `price` (whole USD), `category`, `note` (one sentence in a design-magazine voice about material and feel), `href` (affiliate placeholder `https://coze.studio/go/{id}`), `x`/`y` (0–100 percentages kept between 15 and 85).
+- `Product`: `id` (`${setupId}-${slug}`, used in share links, so never rename a live one), `brand`, `name`, `price` (whole USD), `category`, `note` (one sentence in a design-magazine voice about material and feel), `href` (affiliate placeholder `https://talo.room/go/{id}`), `x`/`y` (0–100 percentages kept between 15 and 85).
 - The budget tier must match the room's real total: Under $600 < $600, $600–$1,800 between those, Dream Setup $2k+ ≥ $2,000.
 - Before adding a photo, check that the URL returns 200 and place pins on a gridded 4:5 crop of the actual image.
 
@@ -85,3 +85,11 @@ Plain verbs, sentence case, specific. Buttons say exactly what happens ("Add all
 - Visible `:focus-visible` ring in accent. Minimum 44px touch targets on pins.
 - Every hotspot is also reachable as a list row with its own add button.
 - No horizontal overflow at 390px. Grid tracks use `minmax(0,1fr)`.
+
+## Specification sheet, links and storage (TALO)
+
+- The guided setup bar is a bordered **specification sheet**: `1px solid ink` hairlines between lettered cells (A budget cap, B room, C already own, D advanced). Plan first, browse second.
+- Controls sink one pixel when pressed (global `:active` rule). Everything numeric is tabular (`body` and `.font-mono`), so totals never jitter.
+- `ProvenanceTag` separates a verified listing (**Exact Item** or **Curated Match**: solid ink with a check) from a **Similar Style Estimate** (dashed, quieter). A piece only counts as verified when its catalog `retail` snapshot says so.
+- Saved rooms live under `talo.room.v1`. Legacy `coze.*` keys migrate on load in `RoomProvider` and are then removed.
+- On phones (under 640px) the My Room drawer, the Room Architect inspector, the share dialog and the first-person product card are bottom sheets with `env(safe-area-inset-bottom)` padding.

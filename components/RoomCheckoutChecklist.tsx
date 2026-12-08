@@ -3,6 +3,7 @@
 import { motion } from "framer-motion";
 import { useId, useState } from "react";
 import { ESTIMATE_PROVENANCE, type Retail } from "@/data/catalog";
+import { ProvenanceTag } from "./ProvenanceTag";
 import { RetailLink } from "./RetailLink";
 import { money } from "@/lib/format";
 
@@ -40,7 +41,7 @@ export function RoomCheckoutChecklist({ items, checked, total, onToggle }: Props
     ]),
     "",
     `Est. merchandise subtotal (excl. tax/shipping) — ${money(total)}`,
-    "coze.studio",
+    "talo.room",
   ].join("\n");
 
   const copyShoppingList = async () => {
@@ -98,7 +99,8 @@ export function RoomCheckoutChecklist({ items, checked, total, onToggle }: Props
                     {brand} {name}
                   </span>
                   <span className="mt-0.5 block font-mono text-[12px] text-muted tabular-nums">
-                    {money(price)} · {retail.provenance}
+                    {money(price)}
+                    <ProvenanceTag provenance={retail.provenance} className="ml-2" />
                   </span>
                   {retail.provenance !== ESTIMATE_PROVENANCE && retail.installationNote && (
                     <span className="mt-0.5 block text-[11px] leading-snug text-muted">{retail.installationNote}</span>

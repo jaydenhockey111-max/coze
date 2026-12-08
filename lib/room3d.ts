@@ -1,5 +1,5 @@
 /**
- * COZE 3D room builder: turns a RoomLayout into a Three.js scene.
+ * TALO 3D room builder: turns a RoomLayout into a Three.js scene.
  *
  * Everything is procedural: geometry from boxes, cylinders and spheres, and
  * every texture painted on a <canvas> at runtime. No models, images or HDRs

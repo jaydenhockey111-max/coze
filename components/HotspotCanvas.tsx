@@ -14,6 +14,7 @@ import { ESTIMATE_PROVENANCE } from "@/data/catalog";
 import { photoUrl, shopLabel, type Product, type Setup } from "@/data/setups";
 import { useRoom } from "./RoomProvider";
 import { money } from "@/lib/format";
+import { ProvenanceTag } from "./ProvenanceTag";
 
 /* ──────────────────────────────────────────────────────────────
    useHotspots — shared open/close logic so a canvas and its
@@ -405,7 +406,10 @@ function SpecCard({ product, anchor, hotspots }: { product: Product; anchor: HTM
       <h3 className="mt-1.5 font-serif text-[27px] leading-[1.02] tracking-[-0.015em]">{product.name}</h3>
       <p className="mt-3 text-[13.5px] leading-relaxed text-muted">{product.note}</p>
       <p className="mt-4 font-mono text-[22px] font-medium tracking-tight">{money(product.price)}</p>
-      <p className="mt-1 font-mono text-[11px] leading-snug text-muted">{product.priceNote ?? ESTIMATE_PROVENANCE}</p>
+      <ProvenanceTag provenance={product.retail?.provenance ?? ESTIMATE_PROVENANCE} className="mt-2" />
+      {product.priceNote && (
+        <p className="mt-1.5 font-mono text-[11px] leading-snug text-muted">{product.priceNote}</p>
+      )}
 
       <div className="mt-4 grid gap-2">
         <motion.button
@@ -434,7 +438,7 @@ function SpecCard({ product, anchor, hotspots }: { product: Product; anchor: HTM
           href={product.href}
           target="_blank"
           rel="noopener noreferrer sponsored"
-          className="flex h-11 items-center justify-center rounded-full border border-line text-[14px] font-medium transition-colors duration-200 hover:border-ink hover:bg-ink hover:text-canvas"
+          className={`flex h-11 items-center justify-center rounded-full border ${product.retail ? "border-line" : "border-dashed border-muted"} text-[14px] font-medium transition-colors duration-200 hover:border-ink hover:bg-ink hover:text-canvas`}
         >
           {shopLabel(product)} ↗
         </a>

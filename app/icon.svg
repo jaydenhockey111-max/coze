@@ -1,5 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
   <rect width="64" height="64" fill="#141311"/>
-  <path d="M14 38V14h24" fill="none" stroke="#D95D39" stroke-width="6" stroke-linecap="square"/>
-  <rect x="42" y="42" width="8" height="8" fill="#F5F2EB"/>
+  <!-- T as a house frame: a flat roof beam over a post -->
+  <path d="M12 18h40" fill="none" stroke="#F5F2EB" stroke-width="6" stroke-linecap="square"/>
+  <path d="M32 18v32" fill="none" stroke="#F5F2EB" stroke-width="6" stroke-linecap="square"/>
+  <path d="M12 18v10" fill="none" stroke="#F5F2EB" stroke-width="6" stroke-linecap="square"/>
+  <path d="M52 18v10" fill="none" stroke="#F5F2EB" stroke-width="6" stroke-linecap="square"/>
+  <!-- terracotta door -->
+  <rect x="38" y="38" width="12" height="12" fill="#D95D39"/>
 </svg>

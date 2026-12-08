@@ -76,11 +76,11 @@ interface Goal {
   pitch: number;
 }
 
-const PRESETS: { key: PresetKey; label: string }[] = [
-  { key: "door", label: "Doorway Entrance" },
-  { key: "desk", label: "Desk Corner" },
-  { key: "lounge", label: "Lounge View" },
-  { key: "night", label: "After Hours 2700K" },
+const PRESETS: { key: PresetKey; label: string; short: string }[] = [
+  { key: "door", label: "Doorway Entrance", short: "Doorway" },
+  { key: "desk", label: "Desk Corner", short: "Desk" },
+  { key: "lounge", label: "Lounge View", short: "Lounge" },
+  { key: "night", label: "After Hours 2700K", short: "2700K" },
 ];
 
 interface Props {
@@ -835,7 +835,7 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
         <div
           role="group"
           aria-label="Camera viewpoints"
-          className={`pointer-events-none absolute inset-x-0 flex justify-start overflow-x-auto px-4 transition-[bottom] duration-300 sm:bottom-5 sm:justify-center sm:overflow-visible ${
+          className={`pointer-events-none absolute inset-x-0 flex justify-center px-3 transition-[bottom] duration-300 sm:bottom-5 ${
             shown
               ? "max-sm:hidden sm:bottom-5"
               : "bottom-[calc(max(20px,env(safe-area-inset-bottom))+128px)]"
@@ -850,8 +850,9 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
                   type="button"
                   data-camera-preset={o.key}
                   aria-pressed={on}
+                  aria-label={o.label}
                   onClick={() => goTo(o.key)}
-                  className={`relative h-9 shrink-0 rounded-full px-3.5 text-[12px] font-medium whitespace-nowrap transition-colors duration-300 ${
+                  className={`relative h-9 shrink-0 rounded-full px-3 sm:px-3.5 text-[12px] font-medium whitespace-nowrap transition-colors duration-300 ${
                     on ? "text-canvas" : "text-muted hover:text-ink"
                   }`}
                 >
@@ -862,7 +863,8 @@ export function RoomFirstPersonView({ layout, style, onExit }: Props) {
                       transition={{ type: "spring", stiffness: 480, damping: 32 }}
                     />
                   )}
-                  <span className="relative">{o.label}</span>
+                  <span className="relative sm:hidden">{o.short}</span>
+                  <span className="relative max-sm:hidden">{o.label}</span>
                 </button>
               );
             })}

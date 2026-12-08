@@ -5,6 +5,7 @@ import { ESTIMATE_PROVENANCE } from "@/data/catalog";
 import { shopLabel, type Setup } from "@/data/setups";
 import { money } from "@/lib/format";
 import type { Hotspots } from "./HotspotCanvas";
+import { ProvenanceTag } from "./ProvenanceTag";
 import { useRoom } from "./RoomProvider";
 
 /**
@@ -36,9 +37,10 @@ export function ProductList({ setup, hotspots, compact = false }: { setup: Setup
                 <span className="font-semibold">{product.brand}</span>{" "}
                 <span className="text-muted">{product.name}</span>
               </p>
-              <p className="mt-1 font-mono text-[10.5px] text-muted">
-                {product.match === "similar" ? "Similar pick, not the exact piece" : ESTIMATE_PROVENANCE}
-              </p>
+              <ProvenanceTag provenance={product.retail?.provenance ?? ESTIMATE_PROVENANCE} className="mt-1" />
+              {product.match === "similar" && (
+                <p className="mt-0.5 font-mono text-[10.5px] text-muted">Similar pick, not the exact piece</p>
+              )}
               {!product.pin && (
                 <a
                   href={product.href}

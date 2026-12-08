@@ -39,6 +39,15 @@ function barcode(seed: string) {
 export function ReceiptDrawer() {
   const { saved, checked, drawerOpen, setDrawerOpen, remove, replace, toggleChecked, clear, shareUrl } = useRoom();
   const [view, setView] = useState<View>("receipt");
+  /** Phones get a bottom sheet; wider screens keep the side drawer. */
+  const [sheet, setSheet] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 639px)");
+    const sync = () => setSheet(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
   const closeRef = useRef<HTMLButtonElement>(null);
   const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
   const [stamp, setStamp] = useState("");
@@ -130,13 +139,15 @@ export function ReceiptDrawer() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="receipt-title"
-            className="fixed inset-y-0 right-0 z-[90] flex w-full max-w-[460px] flex-col bg-surface shadow-lift"
-            initial={{ x: "100%" }}
-            animate={{ x: 0 }}
-            exit={{ x: "100%" }}
+            data-receipt-drawer
+            className="fixed inset-x-0 bottom-0 z-[90] flex h-[min(92dvh,100%)] w-full flex-col rounded-t-[18px] bg-surface shadow-lift sm:inset-y-0 sm:right-0 sm:left-auto sm:h-auto sm:max-w-[460px] sm:rounded-none"
+            initial={sheet ? { y: "100%" } : { x: "100%" }}
+            animate={sheet ? { y: 0 } : { x: 0 }}
+            exit={sheet ? { y: "100%" } : { x: "100%" }}
             transition={{ type: "spring", stiffness: 260, damping: 32 }}
           >
-            <div className="flex items-center justify-between px-6 pt-5 pb-3">
+            <div className="flex items-center justify-between px-5 pt-4 pb-3 sm:px-6 sm:pt-5">
+              <span aria-hidden className="absolute top-2 left-1/2 h-1 w-10 -translate-x-1/2 rounded-full bg-line sm:hidden" />
               <h2 id="receipt-title" className="font-serif text-[32px] leading-none tracking-[-0.02em]">
                 My Room
               </h2>
@@ -144,7 +155,7 @@ export function ReceiptDrawer() {
                 ref={closeRef}
                 type="button"
                 onClick={() => setDrawerOpen(false)}
-                className="grid size-10 place-items-center rounded-full border border-line text-[18px] transition-colors duration-200 hover:border-ink"
+                className="grid size-11 place-items-center rounded-full border border-line text-[18px] transition-colors duration-200 hover:border-ink"
                 aria-label="Close My Room"
               >
                 ×
@@ -180,7 +191,7 @@ export function ReceiptDrawer() {
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto px-5 pb-8">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-[max(32px,env(safe-area-inset-bottom))]">
               {view === "moodboard" ? (
                 <Moodboard
                   items={items}
@@ -200,7 +211,7 @@ export function ReceiptDrawer() {
                 className="receipt-edge bg-paper px-6 pt-7 pb-10 font-mono text-[12.5px] leading-[1.55] text-receipt-ink shadow-[0_18px_40px_-24px_rgba(20,19,17,0.5)]"
               >
                 <div className="text-center">
-                  <p className="font-serif text-[30px] leading-none tracking-[-0.03em]">COZE</p>
+                  <p className="font-serif text-[30px] leading-none tracking-[-0.03em]">TALO</p>
                   <p className="mt-1 text-[11px] opacity-70">Room supply receipt / Issue 01</p>
                   <p className="mt-1 text-[11px] opacity-70">{stamp}</p>
                 </div>
@@ -289,14 +300,14 @@ export function ReceiptDrawer() {
                 </p>
 
                 <div aria-hidden className="mt-6 flex h-10 items-stretch justify-center gap-[1.5px]">
-                  {barcode(saved.join("|") || "coze").map((w, i) => (
+                  {barcode(saved.join("|") || "talo").map((w, i) => (
                     <span key={i} className="bg-receipt-ink" style={{ width: w, opacity: i % 5 === 0 ? 0 : 1 }} />
                   ))}
                 </div>
                 <p className="mt-2 text-center text-[10.5px] opacity-60">Thank you for living well.</p>
                 {items.length > 0 && (
                   <p className="mt-4 border-t border-dashed border-receipt-ink/40 pt-3 text-[11px]">
-                    COZE may earn a commission from qualifying purchases made through affiliate links.
+                    TALO may earn a commission from qualifying purchases made through affiliate links.
                   </p>
                 )}
               </motion.div>

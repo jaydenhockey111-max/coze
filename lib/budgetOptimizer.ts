@@ -1,5 +1,5 @@
 /**
- * COZE budget optimizer: deterministic, same-category, same-style swaps.
+ * TALO budget optimizer: deterministic, same-category, same-style swaps.
  *
  * Given a set of catalog pieces and a target total, it replaces expensive
  * pieces with cheaper catalog items of the exact same category, the same way

@@ -1,5 +1,5 @@
 /**
- * COZE room engine: a deterministic layout and budget engine.
+ * TALO room engine: a deterministic layout and budget engine.
  *
  * Given a floorplan (a closed loop of wall vertices in inches, any wall of
  * which may bow into a curve), its doors and windows, a style and a budget,

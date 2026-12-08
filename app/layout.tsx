@@ -7,14 +7,14 @@ import "./globals.css";
 import { Providers } from "@/components/Providers";
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://coze.studio"),
-  title: "COZE — Issue 01: Spaces Worth Living In",
+  metadataBase: new URL("https://talo.room"),
+  title: "TALO — Issue 01: Spaces Worth Living In",
   description:
     "A shoppable lookbook of aesthetic workspaces, cozy bedrooms and minimalist creator studios. Explore curated pieces and close matches to recreate the look.",
   openGraph: {
-    title: "COZE — Issue 01: Spaces Worth Living In",
+    title: "TALO — Issue 01: Spaces Worth Living In",
     description: "Six rooms with curated pieces and close matches. Build your own room receipt.",
-    siteName: "COZE",
+    siteName: "TALO",
   },
 };
 
@@ -26,7 +26,7 @@ export const viewport: Viewport = {
 };
 
 // Sets the lighting mode before first paint so night readers never see a flash of daylight.
-const lightingScript = `try{var s=JSON.parse(localStorage.getItem("coze.room.v1")||"{}");document.documentElement.dataset.light=s.lighting==="night"?"night":"morning"}catch(e){document.documentElement.dataset.light="morning"}`;
+const lightingScript = `try{var s=JSON.parse(localStorage.getItem("talo.room.v1")||localStorage.getItem("coze.room.v1")||"{}");document.documentElement.dataset.light=s.lighting==="night"?"night":"morning"}catch(e){document.documentElement.dataset.light="morning"}`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
