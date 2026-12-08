@@ -51,7 +51,7 @@ export interface CatalogItem {
   styles: Style[];
   /** One sentence, design-magazine voice, about material and feel. */
   materialNote: string;
-  /** Square-cropped Unsplash photo. */
+  /** Square-cropped Unsplash photo representing the item's style. */
   imageUrl: string;
   /** Outbound Amazon search for the exact product. Opens in a new tab. */
   affiliateUrl: string;
@@ -64,43 +64,11 @@ const unsplash = (id: string) =>
   `https://images.unsplash.com/photo-${id}?w=800&h=800&fit=crop&q=80&auto=format`;
 
 const amazon = (query: string) =>
-  `https://www.amazon.com/s?k=${encodeURIComponent(query).replace(/%20/g, "+")}`;
+  `https://www.amazon.com/s?${new URLSearchParams({ k: query })}`;
 
-/** Photo pool by subject. */
-const IMG = {
-  deskOak: unsplash("1518455027359-f3f8164ba6bd"),
-  deskStudio: unsplash("1593062096033-9a26b09da705"),
-  deskBright: unsplash("1524758631624-e2822e304c36"),
-  chairWood: unsplash("1503602642458-232111445657"),
-  chairLounge: unsplash("1567538096630-e0c55bd6374c"),
-  chairOffice: unsplash("1580480055273-228ff5388ef8"),
-  chairGreen: unsplash("1592078615290-033ee584e267"),
-  sofaGrey: unsplash("1555041469-a586c61ea9bc"),
-  sofaRoom: unsplash("1493663284031-b7e3aefcae8e"),
-  sofaWarm: unsplash("1540574163026-643ea20ade25"),
-  bedLinen: unsplash("1505693416388-ac5ce068fe85"),
-  bedCalm: unsplash("1522771739844-6a9f6d5f14af"),
-  lampTable: unsplash("1507473885765-e6ed057f782c"),
-  lampFloor: unsplash("1513506003901-1e6a229e2d15"),
-  lampPaper: unsplash("1543198126-a8ad8e47fb22"),
-  rugWoven: unsplash("1600166898405-da9535204843"),
-  rugJute: unsplash("1575414003591-ece8d0416c7a"),
-  shelf: unsplash("1595428774223-ef52624120d2"),
-  sideboard: unsplash("1558997519-83ea9252edf8"),
-  monitor: unsplash("1527443224154-c4a3942d3acf"),
-  keyboard: unsplash("1587829741301-dc798b83add3"),
-  speaker: unsplash("1545454675-3531b543be5d"),
-  audio: unsplash("1505740420928-5e560c06d30e"),
-  plantTall: unsplash("1485955900006-10f4d324d411"),
-  plantLeaf: unsplash("1463936575829-25148e1db1b8"),
-  plantSmall: unsplash("1459411552884-841db9b3cc2a"),
-} as const;
-
-type Draft = Omit<CatalogItem, "affiliateUrl"> & { search?: string };
-
-const item = ({ search, ...d }: Draft): CatalogItem => ({
-  ...d,
-  affiliateUrl: amazon(search ?? `${d.brand} ${d.name}`),
+const item = (draft: Omit<CatalogItem, "affiliateUrl">): CatalogItem => ({
+  ...draft,
+  affiliateUrl: amazon(`${draft.brand} ${draft.name}`),
 });
 
 export const CATALOG: CatalogItem[] = [
@@ -115,7 +83,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 20,
     styles: ["Kyoto Minimal", "Sunlit Botanical", "Soft Nordic"],
     materialNote: "Pale ash veneer on tapered legs, light enough to read as a sketch of a desk.",
-    imageUrl: IMG.deskBright,
+    imageUrl: unsplash("1726746497384-832f3c62ef57"),
     mount: "floor",
   }),
   item({
@@ -128,7 +96,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 24,
     styles: ["Soft Nordic", "Midnight Studio"],
     materialNote: "A wide oak-effect top on drawer pedestals, plain enough to vanish under good objects.",
-    imageUrl: IMG.deskOak,
+    imageUrl: unsplash("1575017159701-e94c1fa4386c"),
     mount: "floor",
   }),
   item({
@@ -141,7 +109,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 24,
     styles: ["Industrial Loft", "Midnight Studio"],
     materialNote: "Wood-grain board on a black steel frame, the warehouse look on a first-flat budget.",
-    imageUrl: IMG.deskStudio,
+    imageUrl: unsplash("1553882241-411135883da8"),
     mount: "floor",
   }),
   item({
@@ -154,7 +122,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 22,
     styles: ["Warm Analog", "Sunlit Botanical"],
     materialNote: "Walnut-toned laminate on angled legs, a mid-century silhouette without the mid-century price.",
-    imageUrl: IMG.deskOak,
+    imageUrl: unsplash("1719150006650-8255498a9faf"),
     mount: "floor",
   }),
   item({
@@ -167,7 +135,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 31,
     styles: ["Industrial Loft", "Soft Nordic"],
     materialNote: "Powder-coated steel frame and a hand crank, honest about how it moves.",
-    imageUrl: IMG.deskStudio,
+    imageUrl: unsplash("1622126755582-16754165dce8"),
     mount: "floor",
   }),
   item({
@@ -180,7 +148,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 22,
     styles: ["Warm Analog", "Sunlit Botanical"],
     materialNote: "Kiln-dried acorn-stained wood with rounded corners that soften under a reading lamp.",
-    imageUrl: IMG.deskOak,
+    imageUrl: unsplash("1759986452774-be47f7db2362"),
     mount: "floor",
   }),
   item({
@@ -193,7 +161,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 30,
     styles: ["Midnight Studio", "Industrial Loft"],
     materialNote: "A matte black slab on a C-frame that rises without a wobble, built for long nights.",
-    imageUrl: IMG.deskStudio,
+    imageUrl: unsplash("1622126807280-9b5b32b28e77"),
     mount: "floor",
   }),
   item({
@@ -206,7 +174,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 30,
     styles: ["Kyoto Minimal", "Sunlit Botanical"],
     materialNote: "Pressed bamboo with a visible edge grain, warm underhand and quick to regrow.",
-    imageUrl: IMG.deskBright,
+    imageUrl: unsplash("1623177623442-979c1e42c255"),
     mount: "floor",
   }),
   item({
@@ -219,7 +187,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 24,
     styles: ["Warm Analog", "Midnight Studio"],
     materialNote: "Solid walnut with a soft-close drawer, the grain deepening every year it sits in the sun.",
-    imageUrl: IMG.deskOak,
+    imageUrl: unsplash("1752833102314-e1f245398d78"),
     mount: "floor",
   }),
   item({
@@ -232,7 +200,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 31,
     styles: ["Soft Nordic", "Kyoto Minimal", "Warm Analog"],
     materialNote: "Solid lacquered oak with a slim drawer, Danish joinery you notice only when you look.",
-    imageUrl: IMG.deskBright,
+    imageUrl: unsplash("1723258343001-df08746b15de"),
     mount: "floor",
   }),
 
@@ -247,7 +215,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 20,
     styles: ["Industrial Loft", "Midnight Studio"],
     materialNote: "A stackable one-piece shell in matte black, as utilitarian as a canteen chair should be.",
-    imageUrl: IMG.chairWood,
+    imageUrl: unsplash("1574189555774-7cbcd66d0fcb"),
     mount: "tuck",
   }),
   item({
@@ -260,7 +228,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 20,
     styles: ["Warm Analog", "Soft Nordic"],
     materialNote: "Solid stained wood with a curved back rail, the kitchen chair that earns a place at the desk.",
-    imageUrl: IMG.chairWood,
+    imageUrl: unsplash("1757840089939-61ca3c559485"),
     mount: "tuck",
   }),
   item({
@@ -273,7 +241,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 24,
     styles: ["Industrial Loft", "Midnight Studio"],
     materialNote: "Black mesh back and a tall headrest, the hard-working default of a thousand studios.",
-    imageUrl: IMG.chairOffice,
+    imageUrl: unsplash("1713968686455-1af80cfd7b58"),
     mount: "tuck",
   }),
   item({
@@ -286,7 +254,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 26,
     styles: ["Soft Nordic", "Sunlit Botanical"],
     materialNote: "Woven mesh in a soft neutral with seven adjustments that stay out of sight.",
-    imageUrl: IMG.chairOffice,
+    imageUrl: unsplash("1688578735352-9a6f2ac3b70a"),
     mount: "tuck",
   }),
   item({
@@ -299,7 +267,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 21,
     styles: ["Kyoto Minimal", "Soft Nordic"],
     materialNote: "A curved recycled shell on soaped oak legs, as calm as a pencil line.",
-    imageUrl: IMG.chairWood,
+    imageUrl: unsplash("1622147681210-d7da05b4a7d7"),
     mount: "tuck",
   }),
   item({
@@ -312,7 +280,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 20,
     styles: ["Industrial Loft"],
     materialNote: "Hand-brushed recycled aluminium that cools the palm and outlives the building.",
-    imageUrl: IMG.chairWood,
+    imageUrl: unsplash("1761052180945-9fcefc9a07d5"),
     mount: "tuck",
   }),
   item({
@@ -325,7 +293,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 20,
     styles: ["Kyoto Minimal", "Warm Analog", "Sunlit Botanical"],
     materialNote: "Steam-bent oak and a hand-woven paper-cord seat that gives a little when you sit.",
-    imageUrl: IMG.chairWood,
+    imageUrl: unsplash("1596079890687-58c51d24889a"),
     mount: "tuck",
   }),
   item({
@@ -338,7 +306,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 27,
     styles: ["Midnight Studio", "Soft Nordic"],
     materialNote: "A flexing back and dense foam seat that hold posture through a twelve-hour edit.",
-    imageUrl: IMG.chairOffice,
+    imageUrl: unsplash("1658046157320-36577125b29b"),
     mount: "tuck",
   }),
   item({
@@ -351,7 +319,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 26,
     styles: ["Midnight Studio", "Industrial Loft"],
     materialNote: "Graphite pellicle stretched taut over a cast frame, the chair that defined the job.",
-    imageUrl: IMG.chairOffice,
+    imageUrl: unsplash("1671063125699-2c25dac5d1c5"),
     mount: "tuck",
   }),
   item({
@@ -364,7 +332,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 32,
     styles: ["Soft Nordic", "Sunlit Botanical", "Kyoto Minimal"],
     materialNote: "Layer-glued bentwood birch with a springy cantilever that rocks without moving.",
-    imageUrl: IMG.chairLounge,
+    imageUrl: unsplash("1617364852223-75f57e78dc96"),
     mount: "floor",
   }),
   item({
@@ -377,7 +345,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 26,
     styles: ["Kyoto Minimal"],
     materialNote: "Fine-bead fill in undyed cotton that takes your shape and forgets it by morning.",
-    imageUrl: IMG.chairGreen,
+    imageUrl: unsplash("1783018563065-2e6a1f9c6f68"),
     mount: "floor",
   }),
   item({
@@ -390,7 +358,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 38,
     styles: ["Warm Analog"],
     materialNote: "A high wingback in nubby upholstery, built for a record side and a long sleeve.",
-    imageUrl: IMG.chairGreen,
+    imageUrl: unsplash("1790163087760-2f1fa7d7207d"),
     mount: "floor",
   }),
   item({
@@ -403,7 +371,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 55,
     styles: ["Warm Analog", "Midnight Studio"],
     materialNote: "Moulded walnut shells and black leather that settle into the room like a well-worn coat.",
-    imageUrl: IMG.chairLounge,
+    imageUrl: unsplash("1774927475366-7c4d31588d98"),
     mount: "floor",
   }),
 
@@ -418,7 +386,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 80,
     styles: ["Kyoto Minimal", "Sunlit Botanical"],
     materialNote: "Solid lacquered pine sitting low to the floor, as plain as a futon frame.",
-    imageUrl: IMG.bedLinen,
+    imageUrl: unsplash("1617325247661-675ab4b64ae2"),
     mount: "floor",
   }),
   item({
@@ -431,7 +399,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 33,
     styles: ["Midnight Studio", "Industrial Loft"],
     materialNote: "Tufted linen-weave on splayed legs that folds flat for the friend who missed the last train.",
-    imageUrl: IMG.sofaGrey,
+    imageUrl: unsplash("1782512175859-02bde5592785"),
     mount: "floor",
   }),
   item({
@@ -444,7 +412,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 34,
     styles: ["Soft Nordic", "Sunlit Botanical", "Kyoto Minimal"],
     materialNote: "Solid pine spindles in a chalky white, a sofa by day and a guest bed by night.",
-    imageUrl: IMG.bedCalm,
+    imageUrl: unsplash("1573170384001-5178b202b405"),
     mount: "floor",
   }),
   item({
@@ -457,7 +425,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 37,
     styles: ["Soft Nordic", "Sunlit Botanical"],
     materialNote: "Deep pocket-spring cushions in an oatmeal weave that forgives coffee and cats.",
-    imageUrl: IMG.sofaRoom,
+    imageUrl: unsplash("1654657396333-9e2a78a36567"),
     mount: "floor",
   }),
   item({
@@ -470,7 +438,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 85,
     styles: ["Industrial Loft", "Soft Nordic", "Midnight Studio"],
     materialNote: "Birch plywood panels and steel legs that bolt together without a single tool.",
-    imageUrl: IMG.bedCalm,
+    imageUrl: unsplash("1731777090422-414983f02827"),
     mount: "floor",
   }),
   item({
@@ -483,7 +451,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 37,
     styles: ["Sunlit Botanical", "Warm Analog"],
     materialNote: "Low, linen-look arms and feather-wrapped seats that sit like a summer afternoon.",
-    imageUrl: IMG.sofaWarm,
+    imageUrl: unsplash("1743059199976-b709ec1e35f8"),
     mount: "floor",
   }),
   item({
@@ -496,7 +464,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 88,
     styles: ["Kyoto Minimal", "Soft Nordic"],
     materialNote: "Upcycled rubberwood joined with Japanese joinery, no screws and no squeak.",
-    imageUrl: IMG.bedLinen,
+    imageUrl: unsplash("1639814055759-5569b7261d9f"),
     mount: "floor",
   }),
   item({
@@ -509,7 +477,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 38,
     styles: ["Warm Analog", "Midnight Studio", "Industrial Loft"],
     materialNote: "Aniline tan leather that creases and darkens where you sit most, a sofa that keeps a diary.",
-    imageUrl: IMG.sofaWarm,
+    imageUrl: unsplash("1691480152351-4b3f2c89ccff"),
     mount: "floor",
   }),
 
@@ -524,7 +492,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 7,
     styles: ["Sunlit Botanical", "Soft Nordic"],
     materialNote: "Opal glass on a pressed base, a small round moon for the corner of the desk.",
-    imageUrl: IMG.lampTable,
+    imageUrl: unsplash("1733280881567-96f27a9a00ce"),
     mount: "surface",
   }),
   item({
@@ -537,7 +505,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 14,
     styles: ["Kyoto Minimal", "Soft Nordic", "Sunlit Botanical"],
     materialNote: "A tall rice-paper-white column that turns a bare corner into soft daylight.",
-    imageUrl: IMG.lampPaper,
+    imageUrl: unsplash("1792732639794-4cf2abfbfc47"),
     mount: "floor",
     tall: true,
   }),
@@ -551,7 +519,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 18,
     styles: ["Industrial Loft", "Midnight Studio"],
     materialNote: "An oversized spun-steel shade on a tripod, borrowed straight from a workshop.",
-    imageUrl: IMG.lampFloor,
+    imageUrl: unsplash("1494438639946-1ebd1d20bf85"),
     mount: "floor",
     tall: true,
   }),
@@ -565,7 +533,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 6,
     styles: ["Midnight Studio", "Soft Nordic"],
     materialNote: "A frosted dome that dims down to a 2200K ember for the last hour of the night.",
-    imageUrl: IMG.lampTable,
+    imageUrl: unsplash("1786325835316-6af65bd31231"),
     mount: "surface",
   }),
   item({
@@ -578,7 +546,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 4,
     styles: ["Midnight Studio", "Industrial Loft"],
     materialNote: "An asymmetric bar that washes the desk and never the screen, so late work stays glare-free.",
-    imageUrl: IMG.monitor,
+    imageUrl: unsplash("1745887787122-59ac9d2000df"),
     mount: "surface",
   }),
   item({
@@ -591,7 +559,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 6,
     styles: ["Midnight Studio"],
     materialNote: "A flat diffused panel on a clamp pole, the soft key light behind every good call.",
-    imageUrl: IMG.lampTable,
+    imageUrl: unsplash("1595406236320-a9aa2a54a00e"),
     mount: "surface",
   }),
   item({
@@ -604,7 +572,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 9,
     styles: ["Warm Analog", "Industrial Loft"],
     materialNote: "Spring-balanced steel arms that hold any angle you leave them at, like a patient assistant.",
-    imageUrl: IMG.lampTable,
+    imageUrl: unsplash("1774647002783-7407f08b8d4f"),
     mount: "surface",
   }),
   item({
@@ -617,7 +585,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 10,
     styles: ["Kyoto Minimal", "Soft Nordic", "Warm Analog"],
     materialNote: "Noguchi's washi paper over bamboo ribs, the glow of a paper lantern on a desk.",
-    imageUrl: IMG.lampPaper,
+    imageUrl: unsplash("1723605712283-24ce17a2e858"),
     mount: "surface",
   }),
   item({
@@ -630,7 +598,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 16,
     styles: ["Kyoto Minimal", "Sunlit Botanical"],
     materialNote: "A tall washi column on a slender steel stem, light that feels folded rather than switched on.",
-    imageUrl: IMG.lampPaper,
+    imageUrl: unsplash("1769001713570-d342ada440fa"),
     mount: "floor",
     tall: true,
   }),
@@ -644,7 +612,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 10,
     styles: ["Soft Nordic", "Warm Analog", "Midnight Studio"],
     materialNote: "A mushroom of opal acrylic that spills an even pool of light onto the desk and nowhere else.",
-    imageUrl: IMG.lampTable,
+    imageUrl: unsplash("1760611656291-128702722197"),
     mount: "surface",
   }),
 
@@ -659,7 +627,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 91,
     styles: ["Kyoto Minimal", "Sunlit Botanical"],
     materialNote: "Flatwoven natural jute that crackles slightly underfoot and smells faintly of rope.",
-    imageUrl: IMG.rugJute,
+    imageUrl: unsplash("1793788702542-03466b65e99c"),
     mount: "underlay",
   }),
   item({
@@ -672,7 +640,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 96,
     styles: ["Sunlit Botanical", "Kyoto Minimal", "Warm Analog"],
     materialNote: "A chunky hand-braided jute weave, the texture of a beach mat brought indoors.",
-    imageUrl: IMG.rugJute,
+    imageUrl: unsplash("1742301507306-196726872f33"),
     mount: "underlay",
   }),
   item({
@@ -685,7 +653,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 118,
     styles: ["Soft Nordic", "Industrial Loft", "Midnight Studio"],
     materialNote: "A dense, short pile in a quiet heather that softens footsteps and echo alike.",
-    imageUrl: IMG.rugWoven,
+    imageUrl: unsplash("1716078410207-20e223587181"),
     mount: "underlay",
   }),
   item({
@@ -698,7 +666,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 90,
     styles: ["Warm Analog"],
     materialNote: "A printed vintage medallion in faded rust, the look of a rug that came with the flat.",
-    imageUrl: IMG.rugWoven,
+    imageUrl: unsplash("1534889156217-d643df14f14a"),
     mount: "underlay",
   }),
   item({
@@ -711,7 +679,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 84,
     styles: ["Midnight Studio", "Industrial Loft"],
     materialNote: "A washable charcoal shag that swallows desk-chair noise and late-night footsteps.",
-    imageUrl: IMG.rugWoven,
+    imageUrl: unsplash("1605472039796-ceb156c31e4c"),
     mount: "underlay",
   }),
   item({
@@ -724,7 +692,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 84,
     styles: ["Warm Analog", "Sunlit Botanical"],
     materialNote: "A low, washable Persian-style print in brick and ochre that warms bare boards.",
-    imageUrl: IMG.rugWoven,
+    imageUrl: unsplash("1660394585016-508f949df960"),
     mount: "underlay",
   }),
   item({
@@ -737,7 +705,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 108,
     styles: ["Soft Nordic", "Kyoto Minimal"],
     materialNote: "Hand-loomed wool and jute in a pebble weave, heavy enough to anchor a whole room.",
-    imageUrl: IMG.rugJute,
+    imageUrl: unsplash("1564444247765-a377a8bfd0b8"),
     mount: "underlay",
   }),
 
@@ -752,7 +720,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 23,
     styles: ["Midnight Studio", "Soft Nordic", "Industrial Loft"],
     materialNote: "Five shallow drawers on castors, the quiet filing cabinet that rolls under any desk.",
-    imageUrl: IMG.sideboard,
+    imageUrl: unsplash("1772567732956-08e173d62f49"),
     mount: "floor",
   }),
   item({
@@ -765,7 +733,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 15,
     styles: ["Soft Nordic", "Sunlit Botanical", "Industrial Loft"],
     materialNote: "A grid of deep cubes that holds a record collection or a jungle of trailing pothos.",
-    imageUrl: IMG.shelf,
+    imageUrl: unsplash("1761330439863-c5054148d0c1"),
     mount: "floor",
     tall: true,
   }),
@@ -779,7 +747,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 16,
     styles: ["Industrial Loft", "Midnight Studio"],
     materialNote: "Powder-coated steel shelves with a garage-workshop heft and zero apology.",
-    imageUrl: IMG.shelf,
+    imageUrl: unsplash("1789011471526-d763dd2466ce"),
     mount: "floor",
     tall: true,
   }),
@@ -793,7 +761,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 12,
     styles: ["Sunlit Botanical", "Kyoto Minimal", "Warm Analog"],
     materialNote: "Untreated solid pine you can oil, stain or leave to honey in the afternoon light.",
-    imageUrl: IMG.shelf,
+    imageUrl: unsplash("1770011058905-093d10db7e9c"),
     mount: "floor",
     tall: true,
   }),
@@ -807,7 +775,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 16,
     styles: ["Kyoto Minimal", "Soft Nordic"],
     materialNote: "Low oak boxes that stack like tatami modules and never shout over the room.",
-    imageUrl: IMG.shelf,
+    imageUrl: unsplash("1532372320572-cda25653a26d"),
     mount: "floor",
   }),
   item({
@@ -820,7 +788,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 20,
     styles: ["Warm Analog", "Sunlit Botanical"],
     materialNote: "Walnut veneer with rounded edges and splayed legs, a long low line under the window.",
-    imageUrl: IMG.sideboard,
+    imageUrl: unsplash("1544691560-fc2053d97726"),
     mount: "floor",
   }),
   item({
@@ -833,7 +801,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 18,
     styles: ["Warm Analog", "Midnight Studio"],
     materialNote: "Solid walnut with fluted sliding doors that hide the cables and show off the grain.",
-    imageUrl: IMG.sideboard,
+    imageUrl: unsplash("1774437290640-ce5b87c71d57"),
     mount: "floor",
   }),
   item({
@@ -846,7 +814,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 15,
     styles: ["Midnight Studio", "Industrial Loft"],
     materialNote: "Chromed steel balls and powder-coated panels, modular furniture built like architecture.",
-    imageUrl: IMG.sideboard,
+    imageUrl: unsplash("1769836074212-7b449620ddf7"),
     mount: "floor",
   }),
 
@@ -861,7 +829,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 12,
     styles: ["Sunlit Botanical", "Soft Nordic", "Kyoto Minimal"],
     materialNote: "Upright striped blades in a matte ceramic planter, nearly impossible to neglect.",
-    imageUrl: IMG.plantSmall,
+    imageUrl: unsplash("1593482892540-73c9199d8949"),
     mount: "floor",
   }),
   item({
@@ -874,7 +842,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 20,
     styles: ["Sunlit Botanical", "Warm Analog"],
     materialNote: "Split, glossy leaves that throw lace shadows across the floor by mid-afternoon.",
-    imageUrl: IMG.plantLeaf,
+    imageUrl: unsplash("1626929252164-27c26d107b00"),
     mount: "floor",
   }),
   item({
@@ -887,7 +855,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 18,
     styles: ["Sunlit Botanical"],
     materialNote: "Broad violin-shaped leaves on a woody stem, a tree for the brightest corner you have.",
-    imageUrl: IMG.plantTall,
+    imageUrl: unsplash("1638741280384-36839c90f329"),
     mount: "floor",
     tall: true,
   }),
@@ -901,7 +869,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 6,
     styles: ["Midnight Studio", "Industrial Loft"],
     materialNote: "A CNC aluminium case with gasket-mounted switches that thock rather than clack.",
-    imageUrl: IMG.keyboard,
+    imageUrl: unsplash("1589578228447-e1a4e481c6c8"),
     mount: "surface",
   }),
   item({
@@ -914,7 +882,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 6,
     styles: ["Warm Analog", "Midnight Studio"],
     materialNote: "A pair of small walnut cabinets with a bigger sound than their footprint admits.",
-    imageUrl: IMG.speaker,
+    imageUrl: unsplash("1545454675-3531b543be5d"),
     mount: "surface",
   }),
   item({
@@ -927,7 +895,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 9,
     styles: ["Warm Analog", "Kyoto Minimal", "Sunlit Botanical"],
     materialNote: "A solid walnut riser that lifts the screen to eye height and hides the clutter beneath.",
-    imageUrl: IMG.deskOak,
+    imageUrl: unsplash("1662018113001-0feffe4dd5d3"),
     mount: "surface",
   }),
   item({
@@ -940,7 +908,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 6,
     styles: ["Soft Nordic", "Kyoto Minimal"],
     materialNote: "A pebble of anodised aluminium with a leather strap, room-filling sound you can hold.",
-    imageUrl: IMG.speaker,
+    imageUrl: unsplash("1542193810-9007c21cd37e"),
     mount: "surface",
   }),
   item({
@@ -953,7 +921,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 14,
     styles: ["Warm Analog", "Industrial Loft"],
     materialNote: "A direct-drive platter on a damped base, the ritual of dropping a needle every evening.",
-    imageUrl: IMG.audio,
+    imageUrl: unsplash("1693170342058-389bc93cbd7c"),
     mount: "surface",
   }),
   item({
@@ -966,7 +934,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 8,
     styles: ["Industrial Loft", "Midnight Studio", "Soft Nordic"],
     materialNote: "A thin-bezel matte panel on a slim stand, all screen and no ceremony.",
-    imageUrl: IMG.monitor,
+    imageUrl: unsplash("1510519138101-570d1dca3d66"),
     mount: "surface",
   }),
   item({
@@ -979,7 +947,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 5,
     styles: ["Midnight Studio", "Kyoto Minimal"],
     materialNote: "A tape-loop speaker with a hand crank and a bead-blasted body, part radio and part instrument.",
-    imageUrl: IMG.speaker,
+    imageUrl: unsplash("1754634026426-4bc23801b618"),
     mount: "surface",
   }),
   item({
@@ -992,7 +960,7 @@ export const CATALOG: CatalogItem[] = [
     depthInches: 7,
     styles: ["Kyoto Minimal", "Midnight Studio", "Soft Nordic"],
     materialNote: "A nano-etched 5K panel that kills reflections, framed in a single sheet of aluminium.",
-    imageUrl: IMG.monitor,
+    imageUrl: unsplash("1738834924032-3cc72c2a2d15"),
     mount: "surface",
   }),
 ];
