@@ -1,6 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
+import dynamic from "next/dynamic";
 import {
   useCallback,
   useEffect,
@@ -38,6 +39,20 @@ import {
 import { BudgetOptimizer } from "./BudgetOptimizer";
 import { Photo } from "./Photo";
 import { useRoom } from "./RoomProvider";
+
+/**
+ * The first-person view pulls in three.js, so it only loads when someone
+ * steps inside. The home page bundle never carries it.
+ */
+const loadFirstPerson = () => import("./RoomFirstPersonView");
+const RoomFirstPersonView = dynamic(() => loadFirstPerson().then((m) => m.RoomFirstPersonView), {
+  ssr: false,
+  loading: () => (
+    <div className="fixed inset-0 z-[100] grid place-items-center bg-canvas">
+      <p className="font-mono text-[12px] text-muted">Raising the walls to 9′ 0″…</p>
+    </div>
+  ),
+});
 
 /* ───────────────────────────── Constants ───────────────────────────── */
 
@@ -430,6 +445,8 @@ export function RoomArchitect() {
   const [pinned, setPinned] = useState<string[] | null>(null);
   const [fromLink, setFromLink] = useState(false);
   const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
+  const [inside, setInside] = useState(false);
+  const stepInRef = useRef<HTMLButtonElement>(null);
   const room = useRoom();
   const sectionRef = useRef<HTMLElement>(null);
   const [drag, setDrag] = useState<DragKey | null>(null);
@@ -1040,6 +1057,22 @@ export function RoomArchitect() {
                 ↻
               </motion.span>
             </motion.button>
+            <motion.button
+              ref={stepInRef}
+              type="button"
+              data-step-inside
+              onClick={() => setInside(true)}
+              onPointerEnter={() => void loadFirstPerson()}
+              onFocus={() => void loadFirstPerson()}
+              whileTap={{ scale: 0.95 }}
+              className="group flex h-11 items-center gap-2 rounded-full border border-ink px-5 text-[13.5px] font-semibold transition-colors duration-200 hover:bg-ink hover:text-canvas"
+            >
+              <span aria-hidden className="relative grid size-4 place-items-center">
+                <span className="absolute inset-0 rounded-[2px] border border-current" />
+                <span className="size-1.5 rounded-full bg-accent" />
+              </span>
+              Step Inside (1st Person)
+            </motion.button>
             {(seed !== 0 || pinned) && (
               <button
                 type="button"
@@ -1615,6 +1648,20 @@ export function RoomArchitect() {
           </AnimatePresence>
         </ol>
       </div>
+
+      <AnimatePresence>
+        {inside && (
+          <RoomFirstPersonView
+            key="first-person"
+            layout={layout}
+            style={style}
+            onExit={() => {
+              setInside(false);
+              requestAnimationFrame(() => stepInRef.current?.focus({ preventScroll: true }));
+            }}
+          />
+        )}
+      </AnimatePresence>
 
       <AnimatePresence>
         {selectedItem && (
