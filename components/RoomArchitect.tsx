@@ -45,6 +45,7 @@ import {
   type Vertex,
 } from "@/lib/roomEngine";
 import { BudgetOptimizer } from "./BudgetOptimizer";
+import { planBudgetRescue, isVerified } from "@/lib/budgetRescue";
 import { RetailLink } from "./RetailLink";
 import { MountChip } from "./MountChip";
 import { Photo } from "./Photo";
@@ -855,6 +856,38 @@ export function RoomArchitect() {
     if (selected && map.has(selected)) setSelected(map.get(selected) ?? null);
   };
 
+  /* ── Auto-Fit Under Budget ── */
+
+  /** The last Auto-Fit, kept so Undo Swaps can put the room back exactly as it was. */
+  const [rescue, setRescue] = useState<{ prevPinned: string[] | null; swaps: Swap[]; afterIds: string[]; before: number } | null>(null);
+  const rescuePlan = useMemo(() => {
+    if (layout.overBy <= 0 || bought.length === 0) return null;
+    return planBudgetRescue({
+      cap: budget,
+      items: bought.map((p) => p.item),
+      style,
+      plan: (ids) =>
+        generateRoom({ vertices, openings: [openings.door, openings.window], style, budget, owned, seed, exactIds: ids }),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout, vertices, openings, style, budget, owned, seed]);
+  const rescueLive = rescue !== null && rescue.afterIds.join(",") === placedIds.join(",");
+  const autoFit = () => {
+    if (!rescuePlan || rescuePlan.swaps.length === 0) return;
+    setRescue({ prevPinned: pinned, swaps: rescuePlan.swaps, afterIds: rescuePlan.ids, before: layout.total });
+    applySwaps(rescuePlan.swaps);
+  };
+  const undoAutoFit = () => {
+    if (!rescue) return;
+    setPinned(rescue.prevPinned);
+    rescue.swaps.forEach((s) => room.isSaved(s.to.id) && room.replace(s.to.id, s.from.id));
+    if (selected) {
+      const back = rescue.swaps.find((s) => s.to.id === selected);
+      if (back) setSelected(back.from.id);
+    }
+    setRescue(null);
+  };
+
   const allSaved = placedIds.length > 0 && placedIds.every((id) => room.isSaved(id));
   const unsavedCount = placedIds.filter((id) => !room.isSaved(id)).length;
   const selectedItem = selected ? CATALOG_INDEX[selected] : undefined;
@@ -1505,6 +1538,77 @@ export function RoomArchitect() {
                 </p>
               )}
             </div>
+            {(layout.overBy > 0 && rescuePlan && bought.length > 0) || rescueLive ? (
+              <div
+                data-budget-rescue
+                data-state={layout.overBy > 0 ? "over" : "fitted"}
+                className="mx-4 my-3 border border-accent px-3.5 py-3 sm:mx-5"
+              >
+                {layout.overBy > 0 && rescuePlan ? (
+                  <>
+                    <p className="font-mono text-[12.5px] leading-[1.5] tabular-nums text-accent" data-rescue-over>
+                      Over budget by {money(layout.overBy)}
+                    </p>
+                    <p className="mt-1 text-[12.5px] leading-[1.55] text-muted">
+                      {rescuePlan.reached
+                        ? `${rescuePlan.swaps.length} ${rescuePlan.swaps.length === 1 ? "swap" : "swaps"} to ${money(rescuePlan.after)}. Items you own stay put${rescuePlan.verifiedReplaced === 0 ? " and verified links stay linked" : ""}.`
+                        : rescuePlan.swaps.length
+                          ? `The closest swaps get to ${money(rescuePlan.after)}, still ${money(rescuePlan.after - budget)} over.`
+                          : "No cheaper same-category piece fits this floorplan. Raise the cap or mark a piece as owned."}
+                    </p>
+                    <button
+                      type="button"
+                      data-rescue-apply
+                      disabled={rescuePlan.swaps.length === 0}
+                      onClick={autoFit}
+                      className="mt-2.5 h-11 w-full rounded-full bg-accent px-5 text-[13.5px] font-semibold text-[#F5F2EB] transition-[filter,opacity] duration-200 hover:brightness-110 disabled:pointer-events-none disabled:opacity-35"
+                    >
+                      Auto-Fit Under {money(budget)}
+                    </button>
+                  </>
+                ) : (
+                  rescue && (
+                    <>
+                      <p className="font-mono text-[12.5px] leading-[1.5] tabular-nums" data-rescue-done>
+                        <span className="text-accent">✓</span> {money(rescue.before)} → {money(layout.total)} · {money(layout.remaining)} under your {money(budget)} cap
+                      </p>
+                      <ul className="mt-2 border-t border-line">
+                        {rescue.swaps.map((s) => (
+                          <li
+                            key={s.from.id}
+                            className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 border-b border-line py-1.5 text-[12.5px]"
+                          >
+                            <span className="min-w-0 truncate text-muted line-through decoration-muted/60">
+                              {s.from.brand} {s.from.name}
+                            </span>
+                            <span className="font-mono tabular-nums text-accent">−{money(s.saved)}</span>
+                            <span className="min-w-0 truncate">
+                              <span aria-hidden className="text-muted">→ </span>
+                              {s.to.brand} {s.to.name}
+                              {isVerified(s.to) ? "" : " · estimate"}
+                            </span>
+                            <span className="font-mono tabular-nums text-muted">{money(s.to.price)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                      <p data-rescue-clearance className="mt-2 font-mono text-[11.5px] leading-[1.55] tabular-nums text-muted">
+                        {clearance.pinchCount ? `${clearance.pinchCount} tight` : "No pinch"}
+                        {clearance.tightest === null ? " · no walkway" : ` · tightest ${clearance.tightest}″`}
+                        {clearance.door?.blockedBy.length ? " · door swing blocked" : " · door swing clear"}
+                      </p>
+                      <button
+                        type="button"
+                        data-rescue-undo
+                        onClick={undoAutoFit}
+                        className="mt-2.5 h-11 w-full rounded-full border border-ink px-5 text-[13.5px] font-semibold transition-colors duration-200 hover:bg-ink hover:text-canvas"
+                      >
+                        Undo Swaps
+                      </button>
+                    </>
+                  )
+                )}
+              </div>
+            ) : null}
             {room.lighting === "night" && !layout.placed.some((p) => p.item.category === "lighting") && (
               <p
                 data-lamp-note
