@@ -16,7 +16,8 @@ import { CATALOG_INDEX, STYLES, type CatalogCategory, type CatalogItem, type Sty
 import type { Swap } from "@/lib/budgetOptimizer";
 import { money } from "@/lib/format";
 import { LOAD_PLAN_EVENT, type LoadPlanDetail } from "@/lib/planBridge";
-import { BLUEPRINT_KEYS, decodeBlueprint, encodeBlueprint } from "@/lib/roomBlueprint";
+import { planUrl, type RoomPlan } from "@/lib/planUrl";
+import { BLUEPRINT_KEYS, decodeBlueprint } from "@/lib/roomBlueprint";
 import { rectangleOpenings } from "@/lib/roomFit";
 import { catalogPhoto, dimensionsOf } from "@/lib/roomItems";
 import {
@@ -609,6 +610,45 @@ export function RoomArchitect() {
     window.setTimeout(() => document.getElementById("architect")?.scrollIntoView({ behavior: "smooth" }), 400);
   }, []);
 
+  // A ?plan= link wins over everything else for this visit; leaving it returns to the default sheet.
+  const sharedPlan = room.sharedPlan;
+  const hadSharedPlan = useRef(false);
+  useEffect(() => {
+    if (!sharedPlan) {
+      if (!hadSharedPlan.current) return;
+      hadSharedPlan.current = false;
+      setVertices(DEFAULT_PRESET.vertices);
+      setDoor(DEFAULT_PRESET.door);
+      setWin(DEFAULT_PRESET.window);
+      setStyle("Any");
+      setBudget(DEFAULT_BUDGET);
+      setBudgetText(String(DEFAULT_BUDGET));
+      setOwned([]);
+      setSeed(0);
+      setPinned(null);
+      setSelected(null);
+      setFromLink(false);
+      setAdvanced(false);
+      return;
+    }
+    hadSharedPlan.current = true;
+    const verts = sharedPlan.vertices;
+    setVertices(verts);
+    setDoor({ wall: verts[sharedPlan.door.segment]?.id ?? "", offset: sharedPlan.door.offset });
+    setWin({ wall: verts[sharedPlan.win.segment]?.id ?? "", offset: sharedPlan.win.offset });
+    setStyle(sharedPlan.style);
+    setBudget(sharedPlan.budget);
+    setBudgetText(String(sharedPlan.budget));
+    setOwned(sharedPlan.owned);
+    setSeed(sharedPlan.seed);
+    setPinned(sharedPlan.items.length ? sharedPlan.items : null);
+    setSelected(null);
+    setLoadedFrom(null);
+    setFromLink(true);
+    setAdvanced(sharedPlan.budget > 1800 || verts.length > 4 || verts.some((v) => v.curveBulge !== undefined));
+    window.setTimeout(() => document.getElementById("architect")?.scrollIntoView({ behavior: "smooth" }), 400);
+  }, [sharedPlan]);
+
   // A lookbook room or the Fit Check hands over a footprint, owned pieces and (for rooms) the exact pieces.
   // The visitor's own budget cap stays put unless the scenario sets one.
   useEffect(() => {
@@ -653,24 +693,33 @@ export function RoomArchitect() {
     return base;
   }, [layout, pinned]);
 
-  const roomLink = () => {
+  /** The live plan as a ?plan= payload: footprint, openings, cap, owned pieces, lighting, placed ids and seed. */
+  const livePlan = useMemo<RoomPlan>(() => {
     const index = (wall: string) => Math.max(0, vertices.findIndex((v) => v.id === wall));
-    const params = encodeBlueprint({
+    return {
       vertices,
       door: { segment: index(openings.door.wall), offset: openings.door.offsetInches },
       win: { segment: index(openings.window.wall), offset: openings.window.offsetInches },
       style,
       budget,
+      owned,
+      lighting: room.lighting,
       items: placedIds,
       seed,
-      owned,
-    });
-    return `${window.location.origin}${window.location.pathname}?${params.toString()}#architect`;
-  };
+    };
+    // placedIds is derived from layout; join keeps the dependency stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vertices, openings, style, budget, owned, room.lighting, placedIds.join(","), seed]);
+
+  const { registerPlan } = room;
+  useEffect(() => {
+    registerPlan(livePlan);
+    return () => registerPlan(null);
+  }, [livePlan, registerPlan]);
 
   const copyRoomLink = async () => {
     try {
-      await navigator.clipboard.writeText(roomLink());
+      await navigator.clipboard.writeText(planUrl(livePlan));
       setCopied("copied");
     } catch {
       setCopied("failed");
@@ -1072,6 +1121,26 @@ export function RoomArchitect() {
       aria-labelledby="architect-title"
       className="relative mx-auto max-w-[1440px] scroll-mt-20 px-4 pb-28 sm:px-8 lg:pb-36"
     >
+      {sharedPlan && (
+        <div
+          role="status"
+          data-shared-plan-banner
+          className="mb-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border border-ink bg-surface px-4 py-3 sm:px-5"
+        >
+          <p className="font-mono text-[12px] leading-[1.6]">
+            Viewing a shared room. Your saved room is untouched.
+          </p>
+          <button
+            type="button"
+            data-shared-plan-reset
+            onClick={room.exitSharedPlan}
+            className="min-h-11 rounded-full border border-ink px-4 text-[13px] font-semibold hover:bg-ink hover:text-canvas"
+          >
+            Back to my saved room
+          </button>
+        </div>
+      )}
+
       {/* Specification sheet: budget, room, what you already own. Plan first, browse second. */}
       <div
         id="plan"
@@ -1083,6 +1152,14 @@ export function RoomArchitect() {
         <div className="flex items-baseline justify-between gap-4 border-b border-ink bg-surface px-4 py-2.5 font-mono text-[11.5px] sm:px-5">
           <span className="whitespace-nowrap text-ink">SPECIFICATION NO. 01</span>
           <span className="text-muted max-sm:hidden">Plan first, browse second</span>
+          <button
+            type="button"
+            data-copy-room-link-toolbar
+            onClick={copyRoomLink}
+            className="-my-1.5 min-h-11 whitespace-nowrap px-1 text-ink underline underline-offset-4 hover:text-accent"
+          >
+            {copied === "copied" ? "Copied link ✓" : copied === "failed" ? "Couldn’t reach the clipboard" : "Copy Room Link"}
+          </button>
         </div>
 
         <div className="grid grid-cols-[minmax(0,1fr)] lg:grid-cols-12">
@@ -1774,7 +1851,7 @@ export function RoomArchitect() {
                   exit={{ y: -18, opacity: 0 }}
                 >
                   {copied === "copied"
-                    ? "Link copied. It opens this exact plan."
+                    ? "Copied link ✓"
                     : copied === "failed"
                       ? "Couldn’t reach the clipboard"
                       : "Copy Room Link"}

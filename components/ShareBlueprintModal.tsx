@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { STYLES, type Provenance, type Style } from "@/data/catalog";
 import { money } from "@/lib/format";
 import { SITE_HOST } from "@/lib/site";
+import { useRoom } from "./RoomProvider";
 
 export interface BlueprintItem {
   id: string;
@@ -167,6 +168,8 @@ export function ShareBlueprintModal({ items, suggestedStyle }: Props) {
   const [result, setResult] = useState<{ url: string; missingPhotos: boolean } | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const { planLink, shareUrl } = useRoom();
+  const [linkState, setLinkState] = useState<"idle" | "copied" | "failed">("idle");
   const [selectedStyle, setSelectedStyle] = useState<Style | null>(null);
   const roomStyle = selectedStyle ?? suggestedStyle;
   const maxTiles = 4;
@@ -224,6 +227,21 @@ export function ShareBlueprintModal({ items, suggestedStyle }: Props) {
     };
   }, [open, items, roomStyle, summary, subtotal, format, attempt]);
 
+  useEffect(() => {
+    if (linkState === "idle") return;
+    const t = window.setTimeout(() => setLinkState("idle"), 2400);
+    return () => window.clearTimeout(t);
+  }, [linkState]);
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(planLink() ?? shareUrl());
+      setLinkState("copied");
+    } catch {
+      setLinkState("failed");
+    }
+  };
+
   return (
     <>
       <button
@@ -275,6 +293,14 @@ export function ShareBlueprintModal({ items, suggestedStyle }: Props) {
             {STYLES.map((style) => <option key={style}>{style}</option>)}
           </select>
         </label>
+        <button
+          type="button"
+          data-copy-room-link-modal
+          onClick={copyLink}
+          className="mt-4 min-h-11 w-full rounded-full border border-ink px-3 text-[13px] font-semibold transition-colors duration-150 hover:bg-ink hover:text-canvas active:translate-y-px"
+        >
+          {linkState === "copied" ? "Copied link ✓" : linkState === "failed" ? "Couldn’t reach the clipboard" : "Copy Room Link"}
+        </button>
         <div role="group" aria-label="Card format" className="my-4 grid grid-cols-2 gap-2">
           {(Object.keys(FORMATS) as Format[]).map((option) => (
             <button
