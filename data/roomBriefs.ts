@@ -1,4 +1,5 @@
-import type { Style } from "@/data/catalog";
+import { lookbookItemId, type Style } from "@/data/catalog";
+import { SETUPS, setupTotal } from "@/data/setups";
 import type { OwnedKey } from "@/lib/roomEngine";
 
 /**
@@ -19,117 +20,79 @@ export interface RoomBrief {
   /** Plain-English stand-in line for owned pieces, shown with the footprint. */
   ownedNote?: string;
   style: Style;
-  /** The budget this room is built for, whole USD. */
+  /** What the room costs as shown on its spread, whole USD. Always the sum of `items`. */
   target: number;
-  /** Catalog ids to place exactly. */
+  /** Plan ids of the exact products the spread lists, in the spread's order. */
   items: string[];
 }
 
-export const ROOM_BRIEFS: RoomBrief[] = [
+type BriefDraft = Omit<RoomBrief, "target" | "items">;
+
+const DRAFTS: BriefDraft[] = [
   {
     setupId: "paper-room",
     archetype: "Bedroom with a writing desk",
     widthFt: 10,
     lengthFt: 12,
-    owned: [],
+    owned: ["bed"],
+    ownedNote: "Queen bed stand-in",
     style: "Kyoto Minimal",
-    target: 1800,
-    items: [
-      "desk-ikea-lisabo",
-      "seating-hay-aac22",
-      "bed_sofa-ikea-utaker",
-      "storage-muji-oak-stacking-shelf",
-      "rug-ikea-lohals",
-      "lighting-vitra-akari-1a",
-      "tech_decor-thesill-snake-plant",
-    ],
   },
   {
     setupId: "filament-walnut",
     archetype: "Rental bedroom, night-shift desk",
     widthFt: 9,
-    lengthFt: 10,
-    owned: ["bed"],
-    ownedNote: "Queen bed stand-in",
+    lengthFt: 11,
+    owned: ["bed", "chair"],
+    ownedNote: "Queen bed and desk chair stand-ins",
     style: "Warm Analog",
-    target: 600,
-    items: [
-      "desk-walkeredison-juno",
-      "seating-ikea-ekedalen",
-      "lighting-anglepoise-type75",
-      "tech_decor-thesill-snake-plant",
-    ],
   },
   {
     setupId: "afterglow-rig",
     archetype: "Creator edit suite",
     widthFt: 12,
     lengthFt: 14,
-    owned: [],
+    owned: ["bed", "chair"],
+    ownedNote: "Daybed and desk chair stand-ins",
     style: "Midnight Studio",
-    target: 4000,
-    items: [
-      "desk-uplift-v2-black",
-      "seating-steelcase-leap-v2",
-      "bed_sofa-novogratz-brittany",
-      "lighting-benq-screenbar-halo",
-      "tech_decor-lg-27-ultrafine-4k",
-      "storage-ikea-bror",
-      "rug-ruggable-shag-charcoal",
-    ],
   },
   {
     setupId: "long-living",
     archetype: "Loft studio with a sofa bed",
     widthFt: 14,
     lengthFt: 16,
-    owned: [],
+    owned: ["desk"],
+    ownedNote: "Desk stand-in",
     style: "Sunlit Botanical",
-    target: 3500,
-    items: [
-      "desk-fully-jarvis-bamboo",
-      "seating-branch-ergonomic",
-      "bed_sofa-castlery-dawson",
-      "storage-ikea-ivar-2-section",
-      "rug-nuloom-rigo-jute",
-      "tech_decor-thesill-fiddle-leaf-fig",
-      "tech_decor-bloomscape-monstera",
-    ],
   },
   {
     setupId: "low-hours",
     archetype: "Bedroom with a desk corner",
-    widthFt: 9,
-    lengthFt: 10,
-    owned: ["bed"],
-    ownedNote: "Queen bed stand-in",
+    widthFt: 10,
+    lengthFt: 12,
+    owned: ["desk"],
+    ownedNote: "Desk stand-in",
     style: "Midnight Studio",
-    target: 1200,
-    items: [
-      "desk-vasagle-industrial-writing",
-      "seating-ikea-markus",
-      "lighting-benq-screenbar-halo",
-      "storage-ikea-alex-drawers",
-      "rug-ruggable-shag-charcoal",
-    ],
   },
   {
     setupId: "greenhouse-table",
     archetype: "Sunroom corner, rented",
-    widthFt: 8,
+    widthFt: 10,
     lengthFt: 10,
     owned: ["bed"],
     ownedNote: "Queen bed stand-in",
     style: "Sunlit Botanical",
-    target: 600,
-    items: [
-      "desk-ikea-lisabo",
-      "seating-ikea-ekedalen",
-      "lighting-ikea-vidja",
-      "tech_decor-thesill-snake-plant",
-      "tech_decor-bloomscape-monstera",
-    ],
   },
 ];
+
+/**
+ * The pieces and the total come straight from the lookbook spread, so "Test this setup
+ * on my budget" loads exactly what the card lists and prices.
+ */
+export const ROOM_BRIEFS: RoomBrief[] = DRAFTS.flatMap((draft) => {
+  const setup = SETUPS.find((s) => s.id === draft.setupId);
+  if (!setup) return [];
+  return [{ ...draft, target: setupTotal(setup), items: setup.products.map((p) => lookbookItemId(p.id)) }];
+});
 
 export const briefFor = (setupId: string) => ROOM_BRIEFS.find((b) => b.setupId === setupId);

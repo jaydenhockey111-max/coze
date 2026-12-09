@@ -707,6 +707,8 @@ interface Ctx {
   shelves: Map<string, [number, number][]>;
   /** Wall-local position of each placed floor item, for surface packing. */
   local: Map<string, { wall: string; u: number; along: number; deep: number }>;
+  /** Set only while an essential (bed, desk, chair) retries after every piece-by-door-swing-safe spot failed. */
+  relaxDoorPassage?: boolean;
 }
 
 const centreDist = (a: OBox, b: OBox) => Math.hypot(a.cx - b.cx, a.cy - b.cy);
@@ -724,9 +726,44 @@ function bodies(ctx: Ctx) {
   return ctx.placed.filter((p) => p.item.mount !== "underlay" && p.item.mount !== "surface");
 }
 
+/** How far an inward door swings, in inches. Matches the swing arc the clearance overlay draws. */
+const DOOR_ARC = 30;
+/** No piece may leave less than this between itself and a door's swing: a gap that narrow is a trap, not a way through. */
+export const MIN_PASSAGE = 18;
+
+/**
+ * Gap in inches between a floor piece and the swing arc of an inward door, measured the way
+ * the clearance overlay does (hinge to the nearest point of the piece's bounds, less the swing).
+ * Null when the piece sits behind the hinge, where the door never opens toward it.
+ */
+function doorSwingGap(ctx: Ctx, body: OBox): number | null {
+  let tightest: number | null = null;
+  const bb = aabb(corners(body));
+  for (const o of ctx.openings) {
+    if (o.kind !== "door" || o.swing === "out") continue;
+    const wall = ctx.byId.get(o.wall);
+    if (!wall || wall.curved) continue;
+    const hinge = framePoint(wall, o.offsetInches, 0);
+    const cx = Math.min(bb.x + bb.w, Math.max(bb.x, hinge.x));
+    const cy = Math.min(bb.y + bb.h, Math.max(bb.y, hinge.y));
+    const dist = Math.hypot(cx - hinge.x, cy - hinge.y);
+    if (dist < 1e-6) return -1;
+    const dx = (cx - hinge.x) / dist;
+    const dy = (cy - hinge.y) / dist;
+    if (dx * wall.n.x + dy * wall.n.y < -0.01 || dx * wall.d.x + dy * wall.d.y < -0.01) continue;
+    const gap = dist - DOOR_ARC;
+    if (tightest === null || gap < tightest) tightest = gap;
+  }
+  return tightest;
+}
+
 function fits(ctx: Ctx, item: CatalogItem, body: OBox, zone: OBox, ignore?: PlacedItem) {
   if (!onFloor(body, ctx.floor) || !onFloor(zone, ctx.floor)) return false;
   if (ctx.doors.some((d) => boxesOverlap(d, body))) return false;
+  if (!ctx.relaxDoorPassage && item.mount === "floor" && item.category !== "tech_decor") {
+    const gap = doorSwingGap(ctx, body);
+    if (gap !== null && gap < MIN_PASSAGE) return false;
+  }
   // A desk's knee space is where the chair goes, so it must not sit in a door swing either.
   if (item.category === "desk" && ctx.doors.some((d) => boxesOverlap(d, zone))) return false;
   if (item.tall && ctx.windows.some((w) => boxesOverlap(w, body))) return false;
@@ -868,7 +905,7 @@ function placeOnSurface(ctx: Ctx, item: CatalogItem): PlacedItem | null {
     const used = ctx.shelves.get(host.item.id) ?? [];
     const w = item.widthInches;
     const centre = Math.round((loc.along - w) / 2);
-    const tries = isScreen(item)
+    const tries = isScreen(item) && item.category !== "lighting"
       ? [centre]
       : [1, loc.along - w - 1, ...Array.from({ length: Math.floor(loc.along / 2) }, (_, i) => 1 + i * 2)];
     for (const t of tries) {
@@ -1351,16 +1388,21 @@ export function generateRoom(spec: RoomSpec): RoomLayout {
     const ownedKey = ownedCats.get(slot.category);
     if (ownedKey) {
       // Something the person already has: real floor space, no cost, no shopping row.
-      for (const id of OWNED_STAND_INS[ownedKey]) {
-        const item = CATALOG_INDEX[id];
-        if (!item || used.has(id)) continue;
-        const p = place(ctx, item);
-        if (p) {
-          ctx.placed.push({ ...p, owned: true });
-          used.add(id);
-          return;
+      for (const relax of [false, true]) {
+        ctx.relaxDoorPassage = relax;
+        for (const id of OWNED_STAND_INS[ownedKey]) {
+          const item = CATALOG_INDEX[id];
+          if (!item || used.has(id)) continue;
+          const p = place(ctx, item);
+          if (p) {
+            ctx.relaxDoorPassage = false;
+            ctx.placed.push({ ...p, owned: true });
+            used.add(id);
+            return;
+          }
         }
       }
+      ctx.relaxDoorPassage = false;
       skipped.push({ category: slot.category, reason: "space" });
       return;
     }
@@ -1377,6 +1419,20 @@ export function generateRoom(spec: RoomSpec): RoomLayout {
           remaining -= item.price;
           return;
         }
+      }
+      if (OWNED_KEYS.some((k) => OWNED_CATEGORY[k] === slot.category)) {
+        ctx.relaxDoorPassage = true;
+        for (const item of wanted) {
+          const p = place(ctx, item);
+          if (p) {
+            ctx.relaxDoorPassage = false;
+            ctx.placed.push(p);
+            used.add(item.id);
+            remaining -= item.price;
+            return;
+          }
+        }
+        ctx.relaxDoorPassage = false;
       }
       skipped.push({ category: slot.category, reason: wanted.every((i) => i.mount === "surface") ? "no_surface" : "space" });
       return;
@@ -1439,6 +1495,19 @@ export function generateRoom(spec: RoomSpec): RoomLayout {
           return;
         }
       }
+      // Last resort for an essential: a tight door passage beats a room with no bed, desk or chair.
+      ctx.relaxDoorPassage = true;
+      for (const item of [...lean, ...rest]) {
+        const p = place(ctx, item);
+        if (p) {
+          ctx.relaxDoorPassage = false;
+          ctx.placed.push(p);
+          used.add(item.id);
+          remaining -= item.price;
+          return;
+        }
+      }
+      ctx.relaxDoorPassage = false;
     }
     skipped.push({ category: slot.category, reason: failure });
   });
@@ -1448,6 +1517,17 @@ export function generateRoom(spec: RoomSpec): RoomLayout {
   for (const p of lounge.placed) {
     if (!ctx.placed.includes(p)) ctx.placed.push(p);
     used.add(p.item.id);
+  }
+  // An exact list can hold more small pieces than the slots have room for (a desk with a monitor, keyboard,
+  // pad and lamp). Whatever is still unplaced gets one more try, so the plan carries the whole list when the floor allows.
+  if (exact) {
+    for (const item of exact) {
+      if (used.has(item.id)) continue;
+      const p = place(ctx, item);
+      if (!p) continue;
+      ctx.placed.push(p);
+      used.add(item.id);
+    }
   }
   const zones: ZoneSummary[] = [];
   const workIds = ctx.placed.filter((p) => !p.zone && (p.item.category === "desk" || (p.item.mount === "tuck" && p.item.category === "seating"))).map((p) => p.item.id);

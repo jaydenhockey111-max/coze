@@ -192,6 +192,19 @@ const sameShape = (a: readonly Vertex[], b: readonly Vertex[]) =>
     return v.x === w.x && v.y === w.y && (v.curveBulge ?? 0) === (w.curveBulge ?? 0);
   });
 
+/**
+ * A plain rectangle: four straight walls, opposite sides parallel and equal, every corner square.
+ * Drag one corner out of true and the shape is no longer a rectangle, whatever its name was a moment ago.
+ */
+const isRectangle = (v: readonly Vertex[]) => {
+  if (v.length !== 4 || v.some((p) => (p.curveBulge ?? 0) !== 0)) return false;
+  const [a, b, c, d] = v as [Vertex, Vertex, Vertex, Vertex];
+  const TOL = 0.5;
+  const parallelogram = Math.abs(a.x + c.x - (b.x + d.x)) < TOL && Math.abs(a.y + c.y - (b.y + d.y)) < TOL;
+  const square = Math.abs((b.x - a.x) * (d.x - a.x) + (b.y - a.y) * (d.y - a.y)) < TOL;
+  return parallelogram && square;
+};
+
 /** Wall length for callouts: the arc for a curve, the chord for a straight wall. */
 const wallLabel = (s: Segment) => (s.curved ? `⌒ ${formatFeetInches(s.length)}` : formatFeetInches(s.length));
 
@@ -698,7 +711,8 @@ export function RoomArchitect() {
     });
   }
 
-  const activePreset = ROOM_PRESETS.find((p) => sameShape(p.vertices, vertices))?.key ?? "custom";
+  const activePreset =
+    ROOM_PRESETS.find((p) => sameShape(p.vertices, vertices))?.key ?? (isRectangle(vertices) ? "rectangle" : "custom");
 
   const applyPreset = (key: RoomPreset["key"] | "custom") => {
     const p = ROOM_PRESETS.find((x) => x.key === key);

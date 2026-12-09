@@ -82,7 +82,7 @@ export function Hero() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.9, ease: EASE, delay: 0.7 }}
           >
-            Test if a room&rsquo;s exact look fits your space and $1,200 budget&mdash;with real dimensions, existing-bed
+            Test if a room&rsquo;s exact look fits your space and your budget&mdash;with real dimensions, existing-bed
             stand-ins, and verified links.
           </motion.p>
 

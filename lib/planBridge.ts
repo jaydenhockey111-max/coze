@@ -1,4 +1,5 @@
 import type { Style } from "@/data/catalog";
+import type { RoomBrief } from "@/data/roomBriefs";
 import type { OwnedKey } from "@/lib/roomEngine";
 
 /** Fired by lookbook rooms and the Fit Check; the Room Architect listens and loads the plan. */
@@ -13,10 +14,25 @@ export interface LoadPlanDetail {
   owned: OwnedKey[];
   /** Exact catalog ids to place. Leave out to let the planner choose. */
   items?: string[];
+  /** What `items` cost together, whole USD. A lookbook room sets it to the total its spread shows. */
+  expectedTotal?: number;
   /** A new budget cap. Leave out to test against whatever cap the visitor has set. */
   budget?: number;
 }
 
 export function loadPlan(detail: LoadPlanDetail) {
   window.dispatchEvent(new CustomEvent<LoadPlanDetail>(LOAD_PLAN_EVENT, { detail }));
+}
+
+/** Loads a lookbook room's own pieces, so the plan carries the same list and total as its spread card. */
+export function loadRoomBrief(label: string, brief: RoomBrief) {
+  loadPlan({
+    label,
+    widthFt: brief.widthFt,
+    lengthFt: brief.lengthFt,
+    style: brief.style,
+    owned: brief.owned,
+    items: brief.items,
+    expectedTotal: brief.target,
+  });
 }

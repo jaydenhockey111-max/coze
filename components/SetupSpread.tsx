@@ -5,7 +5,7 @@ import { forwardRef, useMemo } from "react";
 import { briefFor } from "@/data/roomBriefs";
 import { type Setup, setupTotal } from "@/data/setups";
 import { money } from "@/lib/format";
-import { loadPlan } from "@/lib/planBridge";
+import { loadRoomBrief } from "@/lib/planBridge";
 import { fitFacts, planRectangle, type FitFacts } from "@/lib/roomFit";
 import { HotspotCanvas, useHotspots } from "./HotspotCanvas";
 import { ProductList } from "./ProductList";
@@ -117,16 +117,7 @@ export const SetupSpread = forwardRef<HTMLElement, { setup: Setup; flip: boolean
             <button
               type="button"
               data-test-setup={setup.id}
-              onClick={() =>
-                loadPlan({
-                  label: setup.title,
-                  widthFt: brief.widthFt,
-                  lengthFt: brief.lengthFt,
-                  style: brief.style,
-                  owned: brief.owned,
-                  items: brief.items,
-                })
-              }
+              onClick={() => loadRoomBrief(setup.title, brief)}
               className="h-11 w-full rounded-full bg-ink px-5 text-[13.5px] font-semibold text-canvas transition-transform duration-200 hover:-translate-y-px sm:w-auto"
             >
               Test this setup on my budget →
