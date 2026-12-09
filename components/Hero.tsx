@@ -5,6 +5,7 @@ import type { MouseEvent } from "react";
 import { pilotRoomHref } from "@/data/catalog";
 import { FEATURED_ID, SETUPS, setupTotal } from "@/data/setups";
 import { money } from "@/lib/format";
+import { SITE_HOST } from "@/lib/site";
 import { HotspotCanvas, useHotspots } from "./HotspotCanvas";
 import { ProductList } from "./ProductList";
 
@@ -44,7 +45,7 @@ export function Hero() {
           >
             <span>No. 01</span>
             <span className="text-muted">Spaces worth living in</span>
-            <span>talo.room</span>
+            <span>{SITE_HOST}</span>
           </motion.div>
           <div aria-hidden className="flex items-end overflow-hidden font-serif leading-[0.78] tracking-[-0.055em] text-[clamp(7.5rem,24vw,21rem)]">
             {"TALO".split("").map((ch, i) => (

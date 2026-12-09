@@ -1,4 +1,4 @@
-# TALO (talo.room): house rules
+# TALO: house rules
 
 TALO is a luxury editorial, shoppable lookbook of aesthetic workspaces, cozy bedrooms and minimalist creator studios. The art direction is **Warm Brutalist Editorial**: a printed interiors magazine you can shop from. Every change must keep that aesthetic. Read this file before touching UI.
 
@@ -71,7 +71,7 @@ Hard rules:
 ## Data (`data/setups.ts`)
 
 - `Setup`: `id`, `title`, `dateline`, `mood` (one of `MOODS`), `budget` (one of `BUDGETS`), `photo` (Unsplash id after `photo-`), `story`, and 5–6 `products`.
-- `Product`: `id` (`${setupId}-${slug}`, used in share links, so never rename a live one), `brand`, `name`, `price` (whole USD), `category`, `note` (one sentence in a design-magazine voice about material and feel), `href` (affiliate placeholder `https://talo.room/go/{id}`), `x`/`y` (0–100 percentages kept between 15 and 85).
+- `Product`: `id` (`${setupId}-${slug}`, used in share links, so never rename a live one), `brand`, `name`, `price` (whole USD), `category`, `note` (one sentence in a design-magazine voice about material and feel), `href` (affiliate placeholder `https://talo-sooty.vercel.app/go/{id}`), `x`/`y` (0–100 percentages kept between 15 and 85).
 - The budget tier must match the room's real total: Under $600 < $600, $600–$1,800 between those, Dream Setup $2k+ ≥ $2,000.
 - Before adding a photo, check that the URL returns 200 and place pins on a gridded 4:5 crop of the actual image.
 

@@ -5,9 +5,10 @@ import "@fontsource-variable/plus-jakarta-sans";
 import "@fontsource-variable/jetbrains-mono";
 import "./globals.css";
 import { Providers } from "@/components/Providers";
+import { SITE_URL } from "@/lib/site";
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://talo.room"),
+  metadataBase: new URL(SITE_URL),
   title: "TALO — Issue 01: Spaces Worth Living In",
   description:
     "A shoppable lookbook of aesthetic workspaces, cozy bedrooms and minimalist creator studios. Explore curated pieces and close matches to recreate the look.",

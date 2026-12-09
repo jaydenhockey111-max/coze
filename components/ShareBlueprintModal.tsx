@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { STYLES, type Provenance, type Style } from "@/data/catalog";
 import { money } from "@/lib/format";
+import { SITE_HOST } from "@/lib/site";
 
 export interface BlueprintItem {
   id: string;
@@ -142,7 +143,7 @@ function drawCard(
 
   rule(footer - 15);
   ctx.font = `43px ${displayFont}`;
-  ctx.fillText("talo.room", GUTTER, footer);
+  ctx.fillText(SITE_HOST, GUTTER, footer);
   ctx.font = `19px ${detailFont}`;
   ctx.textAlign = "right";
   ctx.fillText("Representative photography", WIDTH - GUTTER, footer + 12);
