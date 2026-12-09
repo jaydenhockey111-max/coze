@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { isRoomItemId } from "@/lib/roomItems";
+import { SITE_URL } from "@/lib/site";
 
 export type Lighting = "morning" | "night";
 
@@ -168,9 +169,8 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       setLighting: setLightingState,
       setDrawerOpen,
       shareUrl: () => {
-        const url = new URL(window.location.href);
-        url.hash = "";
-        url.search = "";
+        const url = new URL(SITE_URL);
+        url.pathname = window.location.pathname;
         if (saved.length) url.searchParams.set("room", saved.join(","));
         return url.toString();
       },

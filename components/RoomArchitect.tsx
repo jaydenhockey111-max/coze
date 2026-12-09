@@ -15,6 +15,7 @@ import {
 import { CATALOG_INDEX, STYLES, type CatalogCategory, type CatalogItem, type Style } from "@/data/catalog";
 import type { Swap } from "@/lib/budgetOptimizer";
 import { money } from "@/lib/format";
+import { SITE_URL } from "@/lib/site";
 import { LOAD_PLAN_EVENT, type LoadPlanDetail } from "@/lib/planBridge";
 import { BLUEPRINT_KEYS, decodeBlueprint, encodeBlueprint } from "@/lib/roomBlueprint";
 import { COMFORT_FROM, PINCH_BELOW, clearanceMap, placeLabels, rectangleOpenings, type ClearanceMap } from "@/lib/roomFit";
@@ -805,7 +806,11 @@ export function RoomArchitect() {
       seed,
       owned,
     });
-    return `${window.location.origin}${window.location.pathname}?${params.toString()}#architect`;
+    const url = new URL(SITE_URL);
+    url.pathname = window.location.pathname;
+    url.search = params.toString();
+    url.hash = "architect";
+    return url.toString();
   };
 
   const copyRoomLink = async () => {

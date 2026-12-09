@@ -12,7 +12,9 @@ export const metadata: Metadata = {
   title: "TALO — Issue 01: Spaces Worth Living In",
   description:
     "A shoppable lookbook of aesthetic workspaces, cozy bedrooms and minimalist creator studios. Explore curated pieces and close matches to recreate the look.",
+  alternates: { canonical: "/" },
   openGraph: {
+    url: "/",
     title: "TALO — Issue 01: Spaces Worth Living In",
     description: "Six rooms with curated pieces and close matches. Build your own room receipt.",
     siteName: "TALO",
