@@ -9,7 +9,18 @@ import {
   type Pt,
   type Rect,
   type RoomLayout,
+  type SizeTier,
+  type ZoneTrim,
 } from "@/lib/roomEngine";
+
+/**
+ * How a room is furnished scales with its floor area (the engine plans it, this names it):
+ *  - compact, under 140 sq ft: one tight perimeter, a work zone and a sleep zone;
+ *  - medium, 140–260 sq ft: adds a grounded area rug and a lounge corner, and from 220 sq ft that lounge floats as an island;
+ *  - large, over 260 sq ft: an open studio of three zones, with the lounge island in the middle.
+ * An island keeps 30″ of clear floor on every side and sits square to the room's dominant wall angle.
+ */
+export { COMPACT_BELOW_SQFT, ISLAND_FROM_SQFT, ISLAND_WALKWAY, LARGE_ABOVE_SQFT, sizeTier } from "@/lib/roomEngine";
 import type { Style } from "@/data/catalog";
 
 /** A walkway narrower than this is a gap between pieces, not a way through. */
@@ -402,6 +413,39 @@ export function placeLabels(
     out.set(l.key, chosen);
   }
   return out;
+}
+
+/* ───────────── Zones ───────────── */
+
+export const TIER_LABEL: Record<SizeTier, string> = {
+  compact: "Compact room",
+  medium: "Medium room",
+  large: "Large open studio",
+};
+
+const list = (items: readonly string[]) =>
+  items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+
+/** One line naming the room's size and its zones: `Large open studio · 438 sq ft · Work zone, Sleep zone and Lounge island`. */
+export function zoneReadout(layout: RoomLayout): string {
+  const zones = layout.zones.map((z) => z.label);
+  return `${TIER_LABEL[layout.tier]} · ${Math.round(layout.areaSqFt)} sq ft${zones.length ? ` · ${list(zones)}` : ""}`;
+}
+
+const trimSentence = (t: ZoneTrim, cap: string): string => {
+  if (t.reason === "budget") {
+    return t.kept.length
+      ? `${t.zone} trimmed to stay under your ${cap} cap: kept the ${list(t.kept)}, left out the ${list(t.left)}. Bed, desk and chair come first.`
+      : `${t.zone} skipped to stay under your ${cap} cap: nothing for a second zone fits what is left. Bed, desk and chair come first.`;
+  }
+  return t.zone === "Lounge island"
+    ? `${t.zone} trimmed: the ${list(t.left)} would not leave 30″ of clear floor all round.`
+    : `${t.zone} trimmed: no wall has room for the ${list(t.left)}.`;
+};
+
+/** Plain sentences for any second-zone pieces left out, whether for the budget or for floor space. */
+export function zoneNotes(layout: RoomLayout, money: (n: number) => string): string[] {
+  return layout.zoneTrims.map((t) => trimSentence(t, money(layout.budget)));
 }
 
 /* ───────────── What changed ───────────── */

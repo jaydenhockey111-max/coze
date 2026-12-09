@@ -18,7 +18,7 @@ import { money } from "@/lib/format";
 import { SITE_URL } from "@/lib/site";
 import { LOAD_PLAN_EVENT, type LoadPlanDetail } from "@/lib/planBridge";
 import { BLUEPRINT_KEYS, decodeBlueprint, encodeBlueprint } from "@/lib/roomBlueprint";
-import { COMFORT_FROM, PINCH_BELOW, clearanceMap, deltaBadges, layoutDelta, placeLabels, rectangleOpenings, type ClearanceMap, type LayoutDelta } from "@/lib/roomFit";
+import { COMFORT_FROM, PINCH_BELOW, clearanceMap, deltaBadges, layoutDelta, placeLabels, rectangleOpenings, zoneNotes, zoneReadout, type ClearanceMap, type LayoutDelta } from "@/lib/roomFit";
 import { catalogPhoto, dimensionsOf } from "@/lib/roomItems";
 import {
   DOOR_WIDTH,
@@ -375,7 +375,7 @@ function Furniture({
             />
           )}
           {/* Front edge: the side that faces into the room. */}
-          {p.wall && !rug && !round && (
+          {(p.wall || p.zone) && !rug && !round && (
             <line
               x1={-box.w / 2 + e}
               y1={box.h / 2 - e}
@@ -1254,6 +1254,8 @@ export function RoomArchitect() {
       }
     });
 
+  const allNotes = [...skippedNotes, ...zoneNotes(layout, money)];
+
   const hitR = px(22);
   const canSplit = vertices.length < 32;
 
@@ -2069,6 +2071,9 @@ export function RoomArchitect() {
           {fromLink && (
             <p className="mt-3 font-mono text-[12px] text-muted">Opened from a shared room link.</p>
           )}
+          <p data-zone-readout className="mt-3 font-mono text-[12px] leading-[1.6] text-muted tabular-nums">
+            {zoneReadout(layout)}
+          </p>
           <dl className="mt-6 grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 font-mono text-[13px] tabular-nums">
             <dt className="text-muted">Total</dt>
             <dd className="text-right text-[18px]">{money(layout.total)}</dd>
@@ -2077,9 +2082,9 @@ export function RoomArchitect() {
             <dt className="text-muted">{layout.overBy > 0 ? "Over by" : "Left over"}</dt>
             <dd className={`text-right ${layout.overBy > 0 ? "text-accent" : ""}`}>{money(layout.overBy > 0 ? layout.overBy : layout.remaining)}</dd>
           </dl>
-          {skippedNotes.length > 0 && (
-            <ul className="mt-6 flex flex-col gap-1.5 border-t border-line pt-4 text-[13px] leading-[1.5] text-muted">
-              {skippedNotes.map((n) => (
+          {allNotes.length > 0 && (
+            <ul data-zone-notes className="mt-6 flex flex-col gap-1.5 border-t border-line pt-4 text-[13px] leading-[1.5] text-muted">
+              {allNotes.map((n) => (
                 <li key={n}>{n}</li>
               ))}
             </ul>
