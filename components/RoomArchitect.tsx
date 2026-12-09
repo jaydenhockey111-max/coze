@@ -315,7 +315,7 @@ function Furniture({
   const surface = item.mount === "surface";
   const r = Math.min(box.w, box.h) / 2;
   const stroke = lit ? "stroke-accent" : rug ? "stroke-muted" : "stroke-ink";
-  const fill = lit ? "fill-accent/15" : rug ? "fill-[url(#rug-hatch)]" : surface ? "fill-canvas" : "fill-surface";
+  const fill = lit ? "fill-accent/15" : rug ? "fill-[url(#rug-hatch)]" : surface ? "fill-canvas" : "fill-[var(--room-piece)]";
   const small = px(1) > 0.7; // under ~1.4 px per inch, as on phones
   const tagR = px(surface || small ? 6.5 : 9);
   const e = 2; // front edge inset
@@ -1505,6 +1505,15 @@ export function RoomArchitect() {
                 </p>
               )}
             </div>
+            {room.lighting === "night" && !layout.placed.some((p) => p.item.category === "lighting") && (
+              <p
+                data-lamp-note
+                role="status"
+                className="border-b border-line px-4 py-2 font-mono text-[11.5px] leading-[1.5] text-muted sm:px-5"
+              >
+                No task or floor lamp placed yet — add a lamp to preview warm 2700K zones
+              </p>
+            )}
             <svg
               ref={svgRef}
               id="architect-plan"
@@ -1561,8 +1570,8 @@ export function RoomArchitect() {
               </text>
 
               {/* Walls (poché): a stroke twice the wall thickness, its inner half covered by the floor. */}
-              <path d={path} fill="none" className="stroke-ink" strokeWidth={T * 2} strokeLinejoin="miter" strokeMiterlimit={6} />
-              <path d={path} className="fill-canvas" />
+              <path d={path} fill="none" style={{ stroke: "var(--plan-ink)" }} strokeWidth={T * 2} strokeLinejoin="miter" strokeMiterlimit={6} />
+              <path d={path} style={{ fill: "var(--room-floor)", transition: "fill 900ms var(--ease-editorial)" }} />
               <g clipPath={`url(#room-${uid})`}>
                 {gridLines.xs.map((g) => (
                   <line
@@ -1597,6 +1606,27 @@ export function RoomArchitect() {
                   transition={{ duration: 0.18 }}
                   fill={`url(#daylight-${uid})`}
                 />
+                {/* 2700K pools: one per placed lamp, warm by night only */}
+                <defs>
+                  <radialGradient id={`lamp-${uid}`}>
+                    <stop offset="0" style={{ stopColor: "var(--lamp-glow)" }} />
+                    <stop offset="0.45" style={{ stopColor: "var(--lamp-glow)", stopOpacity: 0.35 }} />
+                    <stop offset="1" style={{ stopColor: "var(--lamp-glow)", stopOpacity: 0 }} />
+                  </radialGradient>
+                </defs>
+                {layout.placed
+                  .filter((p) => p.item.category === "lighting")
+                  .map((p) => (
+                    <circle
+                      key={`pool-${p.item.id}`}
+                      data-lamp-pool={p.item.id}
+                      className="lamp-pool"
+                      cx={p.box.cx}
+                      cy={p.box.cy}
+                      r={p.item.mount === "floor" ? 66 : 38}
+                      fill={`url(#lamp-${uid})`}
+                    />
+                  ))}
                 {/* Door swing clearance */}
                 <polygon points={poly([doorDraw.hinge, ...doorDraw.arc])} className="fill-ink" opacity={overlayOn ? 0 : 0.05} />
               </g>

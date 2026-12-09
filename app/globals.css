@@ -16,7 +16,11 @@
   --glass: rgba(245, 242, 235, 0.72);
   --glass-edge: rgba(24, 23, 21, 0.1);
   --paper: #f8f5ee; /* thermal receipt paper */
-  --daylight: rgba(238, 182, 104, 0.42); /* window beam on the plan */
+  --daylight: rgba(188, 204, 218, 0.62); /* 10:00 AM window beam on the plan: cool-neutral */
+  --plan-ink: #141311; /* plan hairlines */
+  --room-floor: #f5f2eb; /* plan floor */
+  --room-piece: #ede8de; /* plan furniture */
+  --lamp-glow: rgba(255, 158, 68, 0.55); /* 2700K pool at its core */
   --glow: rgba(217, 93, 57, 0);
   --photo-filter: saturate(1) sepia(0) brightness(1);
   --photo-tint: 0;
@@ -36,7 +40,10 @@
   --glass: rgba(30, 27, 23, 0.7);
   --glass-edge: rgba(255, 190, 130, 0.14);
   --paper: #efe7d8;
-  --daylight: rgba(255, 176, 98, 0.2);
+  --daylight: rgba(150, 164, 182, 0.12); /* the window at 9:30 PM: a faint cool sill */
+  --plan-ink: #efe6d6;
+  --room-floor: #181614; /* architectural backdrop, never pure black */
+  --room-piece: #211e1b;
   --glow: rgba(232, 121, 79, 0.16);
   --photo-filter: saturate(0.95) sepia(0.42) brightness(0.72) contrast(1.08) hue-rotate(-8deg);
   --photo-tint: 0.55;
@@ -168,6 +175,16 @@ a[href]:active,
     radial-gradient(60vw 50vh at 85% 0%, var(--glow), transparent 70%),
     radial-gradient(50vw 60vh at 0% 100%, var(--glow), transparent 70%);
   transition: background 1100ms var(--ease-editorial);
+}
+
+/* 2700K pools around placed lamps: dark by day, they warm up when the switch flips to 9:30 PM. */
+.lamp-pool {
+  opacity: 0;
+  transition: opacity 900ms var(--ease-editorial);
+  pointer-events: none;
+}
+:root[data-light="night"] .lamp-pool {
+  opacity: 1;
 }
 
 /* Hotspot pulse ring. */
