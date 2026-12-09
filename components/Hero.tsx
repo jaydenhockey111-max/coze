@@ -43,9 +43,9 @@ export function Hero() {
             animate={{ opacity: 1 }}
             transition={{ delay: 0.5 }}
           >
-            <span>No. 01</span>
-            <span className="text-muted">Spaces worth living in</span>
-            <span>{SITE_HOST}</span>
+            <span className="whitespace-nowrap">No. 01</span>
+            <span className="text-muted max-sm:hidden">Spaces worth living in</span>
+            <span className="whitespace-nowrap">{SITE_HOST}</span>
           </motion.div>
           <div aria-hidden className="flex items-end overflow-hidden font-serif leading-[0.78] tracking-[-0.055em] text-[clamp(7.5rem,24vw,21rem)]">
             {"TALO".split("").map((ch, i) => (
