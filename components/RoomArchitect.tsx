@@ -17,7 +17,7 @@ import type { Swap } from "@/lib/budgetOptimizer";
 import { money } from "@/lib/format";
 import { LOAD_PLAN_EVENT, type LoadPlanDetail } from "@/lib/planBridge";
 import { BLUEPRINT_KEYS, decodeBlueprint, encodeBlueprint } from "@/lib/roomBlueprint";
-import { rectangleOpenings } from "@/lib/roomFit";
+import { COMFORT_FROM, PINCH_BELOW, clearanceMap, placeLabels, rectangleOpenings, type ClearanceMap } from "@/lib/roomFit";
 import { catalogPhoto, dimensionsOf } from "@/lib/roomItems";
 import {
   DOOR_WIDTH,
@@ -444,6 +444,140 @@ function WallTag({ s, active, px }: { s: Segment; active: boolean; px: (n: numbe
   );
 }
 
+/** Clearance heatmap: door swing, pinch zones in terracotta, comfortable walkways as dimension lines. */
+function ClearanceLayer({
+  map,
+  placed,
+  bounds,
+  clip,
+  px,
+}: {
+  map: ClearanceMap;
+  clip: string;
+  placed: readonly PlacedItem[];
+  bounds: { x: number; y: number; w: number; h: number };
+  px: (n: number) => number;
+}) {
+  const fs = px(10.5);
+  const labelH = fs + px(7);
+  const labelW = (t: string) => t.length * fs * 0.62 + px(10);
+  // Furniture number tags are obstacles: no measurement may sit on one.
+  const obstacles = placed.map((p) => {
+    const r = px(p.item.mount === "surface" || px(1) > 0.7 ? 6.5 : 9) + px(4);
+    return { x: p.box.cx - r, y: p.box.cy - r, w: r * 2, h: r * 2 };
+  });
+  const door = map.door;
+  // Phones have no room for the word: the legend names the swing.
+  const swingText = px(1) > 0.7 ? `${door?.radius ?? 30}″` : `${door?.radius ?? 30}″ swing`;
+  const items = [
+    ...(door ? [{ key: "swing", at: door.mid, text: swingText }] : []),
+    ...map.zones.map((z) => ({ key: z.id, at: { x: (z.a.x + z.b.x) / 2, y: (z.a.y + z.b.y) / 2 }, text: `${z.inches}″` })),
+  ];
+  const spots = placeLabels(
+    items.map((i) => ({ key: i.key, at: i.at, w: labelW(i.text), h: labelH })),
+    obstacles,
+    bounds,
+  );
+  const blocked = (door?.blockedBy.length ?? 0) > 0;
+  const tick = px(4);
+
+  return (
+    <g data-clearance-overlay data-pinch-count={map.pinchCount} pointerEvents="none" aria-hidden>
+      <g clipPath={`url(#${clip})`}>
+      {door && (
+        <g data-door-swing data-blocked={blocked ? "true" : "false"}>
+          <polygon points={poly(door.sector)} className={blocked ? "fill-accent" : "fill-ink"} opacity={blocked ? 0.2 : 0.07} />
+          <polyline
+            points={poly(door.arc)}
+            fill="none"
+            className={blocked ? "stroke-accent" : "stroke-ink"}
+            strokeWidth={1}
+            strokeDasharray="4 3"
+            vectorEffect="non-scaling-stroke"
+          />
+        </g>
+      )}
+      <AnimatePresence>
+        {map.zones.map((z) => {
+          const pinch = z.cls === "pinch";
+          const dx = z.b.x - z.a.x;
+          const dy = z.b.y - z.a.y;
+          const len = Math.hypot(dx, dy) || 1;
+          // End ticks run square to the measured line.
+          const tx = (-dy / len) * tick;
+          const ty = (dx / len) * tick;
+          return (
+            <motion.g
+              key={z.id}
+              data-clearance-zone={z.cls}
+              data-inches={z.inches}
+              data-kind={z.kind}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2, ease: EASE }}
+            >
+              {pinch ? (
+                <polygon
+                  points={poly(z.poly)}
+                  className="fill-accent stroke-accent"
+                  fillOpacity={0.2}
+                  strokeWidth={1}
+                  strokeDasharray="4 3"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ) : (
+                <>
+                  <line x1={z.a.x} y1={z.a.y} x2={z.b.x} y2={z.b.y} className="stroke-ink" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+                  {[z.a, z.b].map((e, i) => (
+                    <line key={i} x1={e.x - tx} y1={e.y - ty} x2={e.x + tx} y2={e.y + ty} className="stroke-ink" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+                  ))}
+                </>
+              )}
+            </motion.g>
+          );
+        })}
+      </AnimatePresence>
+      </g>
+      {items.map((i) => {
+        const sp = spots.get(i.key);
+        if (!sp) return null;
+        const isSwing = i.key === "swing";
+        const zone = map.zones.find((z) => z.id === i.key);
+        const pinch = isSwing ? blocked : zone?.cls === "pinch";
+        const w = labelW(i.text);
+        return (
+          <g key={i.key} data-clearance-label={i.key} data-label-text={i.text}>
+            {sp.moved && (
+              <line x1={i.at.x} y1={i.at.y} x2={sp.x} y2={sp.y} className={pinch ? "stroke-accent" : "stroke-ink"} strokeWidth={0.75} opacity={0.7} vectorEffect="non-scaling-stroke" />
+            )}
+            <rect
+              x={sp.x - w / 2}
+              y={sp.y - labelH / 2}
+              width={w}
+              height={labelH}
+              rx={px(2)}
+              className={`fill-canvas ${pinch ? "stroke-accent" : "stroke-ink"}`}
+              strokeWidth={1}
+              vectorEffect="non-scaling-stroke"
+            />
+            <text
+              x={sp.x}
+              y={sp.y}
+              textAnchor="middle"
+              dominantBaseline="central"
+              className={`font-mono tabular-nums ${pinch ? "fill-accent" : "fill-ink"}`}
+              style={{ fontSize: fs }}
+            >
+              {i.text}
+            </text>
+          </g>
+        );
+      })}
+    </g>
+  );
+}
+
 /* ───────────────────────────── Main ───────────────────────────── */
 
 export function RoomArchitect() {
@@ -466,6 +600,8 @@ export function RoomArchitect() {
   const [loadedFrom, setLoadedFrom] = useState<string | null>(null);
   const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
   const [inside, setInside] = useState(false);
+  /** Null follows the plan: the clearance overlay opens by itself when the room is crowded. */
+  const [overlayPref, setOverlayPref] = useState<boolean | null>(null);
   const stepInRef = useRef<HTMLButtonElement>(null);
   const room = useRoom();
   const sectionRef = useRef<HTMLElement>(null);
@@ -541,6 +677,9 @@ export function RoomArchitect() {
       }),
     [vertices, openings, style, budget, owned, seed, pinned],
   );
+
+  const clearance = useMemo(() => clearanceMap(layout), [layout]);
+  const overlayOn = overlayPref ?? clearance.crowded;
 
   const activePreset = ROOM_PRESETS.find((p) => sameShape(p.vertices, vertices))?.key ?? "custom";
 
@@ -1315,6 +1454,36 @@ export function RoomArchitect() {
                 {layout.placed.length} pieces · {money(layout.total)}
               </span>
             </div>
+            <div className="flex min-h-14 items-center justify-between gap-3 border-b border-line px-4 py-1.5 sm:px-5">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={overlayOn}
+                data-clearance-toggle
+                onClick={() => setOverlayPref(!overlayOn)}
+                className="flex h-11 shrink-0 items-center gap-2.5 rounded-full border border-ink px-4 text-[13px] font-semibold transition-colors duration-200 hover:bg-surface aria-checked:bg-ink aria-checked:text-canvas"
+              >
+                <span aria-hidden className={`size-2 rounded-full ${overlayOn ? "bg-accent" : "border border-current"}`} />
+                Clearance Overlay
+                <span className="inline-block w-[3ch] text-left font-mono text-[11px] font-normal">{overlayOn ? "On" : "Off"}</span>
+              </button>
+              <p
+                data-clearance-summary
+                aria-live="polite"
+                className={`min-w-0 text-right font-mono text-[11px] leading-[1.45] tabular-nums transition-opacity duration-200 ${overlayOn ? "opacity-100" : "opacity-40"}`}
+              >
+                <span className={clearance.pinchCount ? "text-accent" : "text-muted"}>
+                  {clearance.pinchCount ? `${clearance.pinchCount} tight` : "No pinch"}
+                </span>
+                <br />
+                <span className="text-muted">
+                  {clearance.tightest === null ? "no walkway" : `tightest ${clearance.tightest}″`}
+                </span>
+              </p>
+            </div>
+            <p className="border-b border-line px-4 py-2 font-mono text-[11px] leading-[1.5] text-muted sm:px-5">
+              Terracotta: under {PINCH_BELOW}″ · Ink line: {COMFORT_FROM}″ or more · Door swing {clearance.door?.radius ?? 30}″
+            </p>
             <div
               data-plan-status
               data-tone={status.tone}
@@ -1429,7 +1598,7 @@ export function RoomArchitect() {
                   fill={`url(#daylight-${uid})`}
                 />
                 {/* Door swing clearance */}
-                <polygon points={poly([doorDraw.hinge, ...doorDraw.arc])} className="fill-ink" opacity={0.05} />
+                <polygon points={poly([doorDraw.hinge, ...doorDraw.arc])} className="fill-ink" opacity={overlayOn ? 0 : 0.05} />
               </g>
 
               {/* Furniture */}
@@ -1451,6 +1620,9 @@ export function RoomArchitect() {
                     />
                   ))}
               </AnimatePresence>
+
+              {/* Clearance heatmap */}
+              {overlayOn && <ClearanceLayer map={clearance} placed={layout.placed} bounds={b} clip={`room-${uid}`} px={px} />}
 
               {/* Bend guide: the straight chord behind a curving wall. */}
               {segments
@@ -1501,6 +1673,7 @@ export function RoomArchitect() {
                   className={drag === "door" ? "stroke-accent" : "stroke-ink"}
                   strokeWidth={0.75}
                   strokeDasharray="3 3"
+                  opacity={overlayOn ? 0 : 1}
                   vectorEffect="non-scaling-stroke"
                 />
                 <line
