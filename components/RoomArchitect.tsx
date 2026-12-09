@@ -15,7 +15,9 @@ import {
 import { CATALOG_INDEX, STYLES, type CatalogCategory, type CatalogItem, type Style } from "@/data/catalog";
 import type { Swap } from "@/lib/budgetOptimizer";
 import { money } from "@/lib/format";
+import { LOAD_PLAN_EVENT, type LoadPlanDetail } from "@/lib/planBridge";
 import { BLUEPRINT_KEYS, decodeBlueprint, encodeBlueprint } from "@/lib/roomBlueprint";
+import { rectangleOpenings } from "@/lib/roomFit";
 import { catalogPhoto, dimensionsOf } from "@/lib/roomItems";
 import {
   DOOR_WIDTH,
@@ -32,6 +34,7 @@ import {
   leanestEssentials,
   planStatus,
   pointSegmentDistance,
+  rectangleVertices,
   segmentsOf,
   type Opening,
   type OwnedKey,
@@ -459,6 +462,8 @@ export function RoomArchitect() {
   /** Exact pieces to place (from the optimizer or a shared link). Null lets the engine choose. */
   const [pinned, setPinned] = useState<string[] | null>(null);
   const [fromLink, setFromLink] = useState(false);
+  /** Set when a lookbook room or the Fit Check loaded the plan. Cleared by any change to the room. */
+  const [loadedFrom, setLoadedFrom] = useState<string | null>(null);
   const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
   const [inside, setInside] = useState(false);
   const stepInRef = useRef<HTMLButtonElement>(null);
@@ -604,10 +609,49 @@ export function RoomArchitect() {
     window.setTimeout(() => document.getElementById("architect")?.scrollIntoView({ behavior: "smooth" }), 400);
   }, []);
 
+  // A lookbook room or the Fit Check hands over a footprint, owned pieces and (for rooms) the exact pieces.
+  // The visitor's own budget cap stays put unless the scenario sets one.
+  useEffect(() => {
+    const onLoad = (e: Event) => {
+      const d = (e as CustomEvent<LoadPlanDetail>).detail;
+      const o = rectangleOpenings(d.widthFt);
+      setVertices(rectangleVertices(Math.round(d.widthFt * 12), Math.round(d.lengthFt * 12)));
+      setDoor(o.door);
+      setWin(o.window);
+      setStyle(d.style);
+      setOwned(d.owned);
+      setSeed(0);
+      setSelected(null);
+      setFromLink(false);
+      if (d.budget !== undefined) {
+        const next = clampBudget(d.budget);
+        setBudget(next);
+        setBudgetText(String(next));
+        if (next > 1800) setAdvanced(true);
+      }
+      setPinned(d.items ?? null);
+      setLoadedFrom(d.label);
+      const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      document.getElementById("plan")?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+    };
+    window.addEventListener(LOAD_PLAN_EVENT, onLoad);
+    return () => window.removeEventListener(LOAD_PLAN_EVENT, onLoad);
+  }, []);
+
   /** The pieces to buy. Anything already owned takes floor space but never reaches My Room or a link. */
   const bought = layout.placed.filter((p) => !p.owned);
   const placedIds = bought.map((p) => p.item.id);
-  const status = useMemo(() => planStatus(layout, money), [layout]);
+  const status = useMemo(() => {
+    const base = planStatus(layout, money);
+    // An exact list (a lookbook room or a share link) was never trimmed to the cap, so say what to do about the gap.
+    if (pinned && layout.overBy > 0 && layout.essentials.every((e) => e.state !== "missing")) {
+      return {
+        ...base,
+        detail: `This exact set costs ${money(layout.total)}, ${money(layout.overBy)} over your ${money(layout.budget)} cap. Raise the cap, or swap pieces below to bring it down.`,
+      };
+    }
+    return base;
+  }, [layout, pinned]);
 
   const roomLink = () => {
     const index = (wall: string) => Math.max(0, vertices.findIndex((v) => v.id === wall));
@@ -1286,6 +1330,11 @@ export function RoomArchitect() {
                 <span>{status.text}</span>
               </p>
               {status.detail && <p className="mt-1.5 pl-4 text-[13px] leading-[1.55] text-accent">{status.detail}</p>}
+              {loadedFrom && (
+                <p data-plan-loaded className="mt-1.5 pl-4 font-mono text-[11.5px] leading-[1.6] text-muted">
+                  Started from {loadedFrom}, tested against your {money(budget)} cap.
+                </p>
+              )}
             </div>
             <svg
               ref={svgRef}
