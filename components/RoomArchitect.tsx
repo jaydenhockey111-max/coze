@@ -18,7 +18,7 @@ import { money } from "@/lib/format";
 import { SITE_URL } from "@/lib/site";
 import { LOAD_PLAN_EVENT, type LoadPlanDetail } from "@/lib/planBridge";
 import { BLUEPRINT_KEYS, decodeBlueprint, encodeBlueprint } from "@/lib/roomBlueprint";
-import { COMFORT_FROM, PINCH_BELOW, clearanceMap, placeLabels, rectangleOpenings, type ClearanceMap } from "@/lib/roomFit";
+import { COMFORT_FROM, PINCH_BELOW, clearanceMap, deltaBadges, layoutDelta, placeLabels, rectangleOpenings, type ClearanceMap, type LayoutDelta } from "@/lib/roomFit";
 import { catalogPhoto, dimensionsOf } from "@/lib/roomItems";
 import {
   DOOR_WIDTH,
@@ -499,7 +499,7 @@ function ClearanceLayer({
           />
         </g>
       )}
-      <AnimatePresence>
+      {/* No fade: the heatmap must repaint on the same frame as the plan. */}
         {map.zones.map((z) => {
           const pinch = z.cls === "pinch";
           const dx = z.b.x - z.a.x;
@@ -509,16 +509,7 @@ function ClearanceLayer({
           const tx = (-dy / len) * tick;
           const ty = (dx / len) * tick;
           return (
-            <motion.g
-              key={z.id}
-              data-clearance-zone={z.cls}
-              data-inches={z.inches}
-              data-kind={z.kind}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.2, ease: EASE }}
-            >
+            <g key={z.id} data-clearance-zone={z.cls} data-inches={z.inches} data-kind={z.kind}>
               {pinch ? (
                 <polygon
                   points={poly(z.poly)}
@@ -536,10 +527,9 @@ function ClearanceLayer({
                   ))}
                 </>
               )}
-            </motion.g>
+            </g>
           );
         })}
-      </AnimatePresence>
       </g>
       {items.map((i) => {
         const sp = spots.get(i.key);
@@ -682,6 +672,31 @@ export function RoomArchitect() {
 
   const clearance = useMemo(() => clearanceMap(layout), [layout]);
   const overlayOn = overlayPref ?? clearance.crowded;
+
+  /**
+   * What the last owned-toggle or swap did to the money and the walkway. Derived
+   * during render, not in an effect, so the badge lands on the same frame as the
+   * plan. Reshaping the room rebases silently: that is not a swap.
+   */
+  const geoKey = JSON.stringify([vertices, door, win]);
+  const ownedKey = owned.join(",");
+  const idsKey = layout.placed.map((p) => p.item.id).join(",");
+  const [lastFit, setLastFit] = useState<{ geo: string; owned: string; ids: string; total: number; walkway: number | null; delta: LayoutDelta | null; cause: string }>(
+    () => ({ geo: geoKey, owned: ownedKey, ids: idsKey, total: layout.total, walkway: clearance.tightest, delta: null, cause: "" }),
+  );
+  if (lastFit.geo !== geoKey) {
+    setLastFit({ geo: geoKey, owned: ownedKey, ids: idsKey, total: layout.total, walkway: clearance.tightest, delta: null, cause: "" });
+  } else if (lastFit.owned !== ownedKey || lastFit.ids !== idsKey) {
+    setLastFit({
+      geo: geoKey,
+      owned: ownedKey,
+      ids: idsKey,
+      total: layout.total,
+      walkway: clearance.tightest,
+      delta: layoutDelta({ total: lastFit.total, walkway: lastFit.walkway }, { total: layout.total, walkway: clearance.tightest }),
+      cause: lastFit.owned !== ownedKey ? "Owned piece" : "Swap",
+    });
+  }
 
   const activePreset = ROOM_PRESETS.find((p) => sameShape(p.vertices, vertices))?.key ?? "custom";
 
@@ -1518,6 +1533,33 @@ export function RoomArchitect() {
                   {clearance.tightest === null ? "no walkway" : `tightest ${clearance.tightest}″`}
                 </span>
               </p>
+            </div>
+            <div
+              data-delta-readout
+              data-cause={lastFit.cause}
+              aria-live="polite"
+              className="flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1 border-b border-line px-4 py-1.5 font-mono text-[11.5px] tabular-nums sm:px-5"
+            >
+              {lastFit.delta ? (
+                <>
+                  <span className="text-muted">{lastFit.cause}:</span>
+                  {deltaBadges(lastFit.delta, money).map((b) => (
+                    <span
+                      key={b.text}
+                      data-delta-badge={b.tone}
+                      className={`rounded-full border px-2.5 py-0.5 ${b.tone === "good" ? "border-ink bg-ink text-canvas" : "border-dashed border-accent text-accent"}`}
+                    >
+                      {b.text}
+                    </span>
+                  ))}
+                  {deltaBadges(lastFit.delta, money).length === 0 && <span className="text-muted">no change in cost or walkway</span>}
+                  <span className="ml-auto text-muted">
+                    {money(layout.total)} · {clearance.tightest === null ? "no walkway" : `${clearance.tightest}″ tightest`}
+                  </span>
+                </>
+              ) : (
+                <span className="text-muted">Mark a piece as owned or swap one to see what it frees.</span>
+              )}
             </div>
             <p className="border-b border-line px-4 py-2 font-mono text-[11px] leading-[1.5] text-muted sm:px-5">
               Terracotta: under {PINCH_BELOW}″ · Ink line: {COMFORT_FROM}″ or more · Door swing {clearance.door?.radius ?? 30}″

@@ -403,3 +403,41 @@ export function placeLabels(
   }
   return out;
 }
+
+/* ───────────── What changed ───────────── */
+
+export interface FitSnapshot {
+  total: number;
+  /** Tightest walkway in inches, or null when the plan has none. */
+  walkway: number | null;
+}
+
+export interface LayoutDelta {
+  /** Next total minus previous total: negative means money freed. */
+  dollars: number;
+  /** Next walkway minus previous, or null when either plan has no walkway. */
+  walkway: number | null;
+}
+
+export function layoutDelta(prev: FitSnapshot, next: FitSnapshot): LayoutDelta {
+  return {
+    dollars: next.total - prev.total,
+    walkway: prev.walkway === null || next.walkway === null ? null : next.walkway - prev.walkway,
+  };
+}
+
+export interface DeltaBadge {
+  /** `good` frees money or opens floor; `cost` spends money or tightens the way through. */
+  tone: "good" | "cost";
+  text: string;
+}
+
+/** The badges a delta reads as: `+$240 freed`, `+9″ walkway gained`. A zero change makes no badge. */
+export function deltaBadges(d: LayoutDelta, fmt: (n: number) => string): DeltaBadge[] {
+  const out: DeltaBadge[] = [];
+  if (d.dollars < 0) out.push({ tone: "good", text: `+${fmt(-d.dollars)} freed` });
+  else if (d.dollars > 0) out.push({ tone: "cost", text: `+${fmt(d.dollars)} added` });
+  if (d.walkway !== null && d.walkway > 0) out.push({ tone: "good", text: `+${d.walkway}″ walkway gained` });
+  else if (d.walkway !== null && d.walkway < 0) out.push({ tone: "cost", text: `−${-d.walkway}″ walkway lost` });
+  return out;
+}
