@@ -18,8 +18,9 @@ import { money } from "@/lib/format";
 import { SITE_URL } from "@/lib/site";
 import { LOAD_PLAN_EVENT, type LoadPlanDetail } from "@/lib/planBridge";
 import { BLUEPRINT_KEYS, decodeBlueprint, encodeBlueprint } from "@/lib/roomBlueprint";
-import { COMFORT_FROM, PINCH_BELOW, clearanceMap, deltaBadges, layoutDelta, placeLabels, rectangleOpenings, zoneNotes, zoneReadout, type ClearanceMap, type LayoutDelta } from "@/lib/roomFit";
+import { COMFORT_FROM, PINCH_BELOW, clearanceMap, deltaBadges, layoutDelta, placeLabels, rectangleOpenings, walkability, zoneNotes, zoneReadout, type ClearanceMap, type LayoutDelta } from "@/lib/roomFit";
 import { catalogPhoto, dimensionsOf } from "@/lib/roomItems";
+import { parseDraft, type RoomDraft } from "@/lib/roomDraft";
 import {
   DOOR_WIDTH,
   ROOM_PRESETS,
@@ -90,6 +91,14 @@ const FIXTURE_GAP = 6;
 /** How deep the daylight beam reaches into the room. */
 const DAYLIGHT_DEPTH = 84;
 
+/** Pill styles for the Fit Check readout: solid ink is fine, dashed terracotta needs attention. */
+const PILL = {
+  clear: "border-ink bg-ink text-canvas",
+  snug: "border-ink text-ink",
+  pinch: "border-dashed border-accent text-accent",
+  none: "border-line text-muted",
+} as const;
+
 /** The guided bar opens at $1,200: enough for a real bed, desk and chair with room to spare. */
 const DEFAULT_BUDGET = 1200;
 const MIN_BUDGET = 100;
@@ -109,6 +118,27 @@ const CATEGORY_LABEL: Record<CatalogCategory, string> = {
 };
 
 const DEFAULT_PRESET = ROOM_PRESETS[0]!;
+
+/** The room the page opens with, and where Start over returns to. */
+const DEFAULT_DRAFT: RoomDraft = {
+  vertices: DEFAULT_PRESET.vertices,
+  door: DEFAULT_PRESET.door,
+  win: DEFAULT_PRESET.window,
+  style: "Any",
+  budget: DEFAULT_BUDGET,
+  owned: [],
+  advanced: false,
+  seed: 0,
+  pinned: null,
+};
+const DEFAULT_DRAFT_KEY = JSON.stringify(DEFAULT_DRAFT);
+
+/** Bounding-box size of a floorplan as `12′ × 14′ 6″`. */
+const draftDims = (v: readonly Vertex[]) => {
+  const xs = v.map((p) => p.x);
+  const ys = v.map((p) => p.y);
+  return `${formatFeetInches(Math.max(...xs) - Math.min(...xs))} × ${formatFeetInches(Math.max(...ys) - Math.min(...ys))}`;
+};
 
 const CATEGORY_OF: Record<OwnedKey, CatalogCategory> = { bed: "bed_sofa", desk: "desk", chair: "seating" };
 
@@ -615,6 +645,11 @@ export function RoomArchitect() {
   const svgRef = useRef<SVGSVGElement>(null);
   const pointerRef = useRef<number | null>(null);
   const idRef = useRef(0);
+  /** What the last lookbook or Fit Check load (or Start over) replaced, so one tap puts it back. */
+  const [replaced, setReplaced] = useState<{ prev: RoomDraft; prevLoadedFrom: string | null; text: string } | null>(null);
+  const liveRef = useRef<RoomDraft>(DEFAULT_DRAFT);
+  const loadedFromRef = useRef<string | null>(null);
+  const linkLoadedRef = useRef(false);
   const newId = () => `w${++idRef.current}`;
 
   // Px per plan inch, so strokes, text and hit targets stay a constant screen size.
@@ -728,6 +763,7 @@ export function RoomArchitect() {
   useEffect(() => {
     const bp = decodeBlueprint(window.location.search);
     if (!bp) return;
+    linkLoadedRef.current = true;
     const verts = bp.vertices ?? DEFAULT_PRESET.vertices;
     const isRect = verts.length === 4 && verts[0]?.id === "nw";
     const fixture = (f: { segment: number; offset: number } | undefined, fallback: Fixture): Fixture => {
@@ -780,32 +816,42 @@ export function RoomArchitect() {
   }, []);
 
   // A lookbook room or the Fit Check hands over a footprint, owned pieces and (for rooms) the exact pieces.
-  // The visitor's own budget cap stays put unless the scenario sets one.
+  // The visitor's own budget cap stays put unless the scenario sets one, and so do their walls when `keepRoom` is set.
+  // Whatever it replaces is kept for the Undo banner.
   useEffect(() => {
     const onLoad = (e: Event) => {
       const d = (e as CustomEvent<LoadPlanDetail>).detail;
+      const prev = liveRef.current;
       const o = rectangleOpenings(d.widthFt);
-      setVertices(rectangleVertices(Math.round(d.widthFt * 12), Math.round(d.lengthFt * 12)));
-      setDoor(o.door);
-      setWin(o.window);
-      setStyle(d.style);
-      setOwned(d.owned);
-      setSeed(0);
-      setSelected(null);
-      setFromLink(false);
-      if (d.budget !== undefined) {
-        const next = clampBudget(d.budget);
-        setBudget(next);
-        setBudgetText(String(next));
-        if (next > 1800) setAdvanced(true);
+      const budgetNext = d.budget !== undefined ? clampBudget(d.budget) : prev.budget;
+      const next: RoomDraft = {
+        vertices: d.keepRoom ? prev.vertices : rectangleVertices(Math.round(d.widthFt * 12), Math.round(d.lengthFt * 12)),
+        door: d.keepRoom ? prev.door : o.door,
+        win: d.keepRoom ? prev.win : o.window,
+        style: d.style,
+        budget: budgetNext,
+        owned: d.owned,
+        advanced: prev.advanced || budgetNext > 1800,
+        seed: 0,
+        pinned: d.items ?? null,
+      };
+      if (JSON.stringify(prev) !== JSON.stringify(next)) {
+        setReplaced({
+          prev,
+          prevLoadedFrom: loadedFromRef.current,
+          text: d.keepRoom
+            ? `Loaded ${d.label} into your ${draftDims(prev.vertices)} room.`
+            : `Loaded ${d.label}: your ${draftDims(prev.vertices)} room is now ${draftDims(next.vertices)}.`,
+        });
       }
-      setPinned(d.items ?? null);
+      applyDraft(next);
       setLoadedFrom(d.label);
       const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       document.getElementById("plan")?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
     };
     window.addEventListener(LOAD_PLAN_EVENT, onLoad);
     return () => window.removeEventListener(LOAD_PLAN_EVENT, onLoad);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /** The pieces to buy. Anything already owned takes floor space but never reaches My Room or a link. */
@@ -894,6 +940,66 @@ export function RoomArchitect() {
 
   /** The last Auto-Fit, kept so Undo Swaps can put the room back exactly as it was. */
   const [rescue, setRescue] = useState<{ prevPinned: string[] | null; swaps: Swap[]; afterIds: string[]; before: number } | null>(null);
+  const liveDraft: RoomDraft = { vertices, door, win, style, budget, owned, advanced, seed, pinned };
+  liveRef.current = liveDraft;
+  loadedFromRef.current = loadedFrom;
+  /** Swaps the whole working room in one go: restore, undo, preset load and Start over all land here. */
+  const applyDraft = (d: RoomDraft) => {
+    setVertices(d.vertices);
+    setDoor(d.door);
+    setWin(d.win);
+    setStyle(d.style);
+    setBudget(d.budget);
+    setBudgetText(String(d.budget));
+    setOwned(d.owned);
+    setAdvanced(d.advanced || d.budget > 1800);
+    setSeed(d.seed);
+    setPinned(d.pinned);
+    setSelected(null);
+    setFromLink(false);
+    setRescue(null);
+  };
+  /* ── Working draft: restored on load, saved on every change ── */
+
+  const [draftReady, setDraftReady] = useState(false);
+  useEffect(() => {
+    if (!room.hydrated || draftReady) return;
+    // A shared blueprint link was opened exactly as sent; it wins over the saved draft.
+    if (!linkLoadedRef.current) {
+      const d = parseDraft(room.readDraft());
+      if (d && isValidShape(d.vertices)) applyDraft({ ...d, budget: clampBudget(d.budget) });
+    }
+    setDraftReady(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room.hydrated]);
+
+  const draftKey = JSON.stringify(liveDraft);
+  useEffect(() => {
+    if (!draftReady) return;
+    // The default room needs no draft: drop the key so a fresh visit starts clean.
+    room.saveDraft(draftKey === DEFAULT_DRAFT_KEY ? null : (JSON.parse(draftKey) as object));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftReady, draftKey]);
+
+  const undoReplace = () => {
+    if (!replaced) return;
+    applyDraft(replaced.prev);
+    setLoadedFrom(replaced.prevLoadedFrom);
+    setReplaced(null);
+  };
+
+  const startOver = () => {
+    const prev = liveRef.current;
+    if (JSON.stringify(prev) !== DEFAULT_DRAFT_KEY) {
+      setReplaced({ prev, prevLoadedFrom: loadedFromRef.current, text: "Started over from the default room." });
+    }
+    applyDraft(DEFAULT_DRAFT);
+    setLoadedFrom(null);
+    setOverlayPref(null);
+    setInside(false);
+    room.saveDraft(null);
+  };
+
   const rescuePlan = useMemo(() => {
     if (layout.overBy <= 0 || bought.length === 0) return null;
     return planBudgetRescue({
@@ -1268,6 +1374,7 @@ export function RoomArchitect() {
       }
     });
 
+  const walk = walkability(clearance, layout);
   const allNotes = [...skippedNotes, ...zoneNotes(layout, money)];
 
   const hitR = px(22);
@@ -1290,8 +1397,47 @@ export function RoomArchitect() {
       >
         <div className="flex items-baseline justify-between gap-4 border-b border-ink bg-surface px-4 py-2.5 font-mono text-[11.5px] sm:px-5">
           <span className="whitespace-nowrap text-ink">SPECIFICATION NO. 01</span>
-          <span className="text-muted max-sm:hidden">Plan first, browse second</span>
+          <span className="flex items-baseline gap-4">
+            <span className="text-muted max-lg:hidden">Plan first, browse second</span>
+            <button
+              type="button"
+              data-start-over
+              onClick={startOver}
+              className="-my-2.5 flex h-11 items-center text-[12.5px] whitespace-nowrap text-muted underline underline-offset-4 transition-colors duration-200 hover:text-ink"
+            >
+              Start over
+            </button>
+          </span>
         </div>
+        {replaced && (
+          <div
+            data-undo-banner
+            role="status"
+            className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-accent bg-surface px-4 py-2.5 sm:px-5"
+          >
+            <p className="min-w-0 flex-1 basis-[16rem] text-[13px] leading-[1.5]">
+              {replaced.text} <span className="text-muted">Your previous room is saved for one tap.</span>
+            </p>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                data-undo-load
+                onClick={undoReplace}
+                className="h-11 rounded-full bg-accent px-5 text-[13.5px] font-semibold text-[#F5F2EB] transition-[filter] duration-200 hover:brightness-110"
+              >
+                Undo
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss"
+                onClick={() => setReplaced(null)}
+                className="grid size-11 place-items-center text-[18px] leading-none text-muted hover:text-ink"
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-[minmax(0,1fr)] lg:grid-cols-12">
           <div className="border-b border-ink p-4 sm:p-5 lg:col-span-3 lg:border-r lg:border-b-0">
@@ -1348,7 +1494,7 @@ export function RoomArchitect() {
             <p className="mt-1 font-mono text-[11.5px] text-muted tabular-nums">
               {area} sq ft · {segments.length} walls
             </p>
-            <a href="#architect-plan" className="mt-2 inline-flex min-h-8 items-center text-[12.5px] text-muted underline underline-offset-4 hover:text-ink">
+            <a href="#architect-plan-wrap" className="mt-2 inline-flex min-h-8 items-center text-[12.5px] text-muted underline underline-offset-4 hover:text-ink">
               Edit on the plan
             </a>
           </div>
@@ -1592,8 +1738,22 @@ export function RoomArchitect() {
                   aria-hidden
                   className={`mt-[7px] size-1.5 shrink-0 rounded-full ${status.tone === "warn" ? "bg-accent" : "bg-ink"}`}
                 />
-                <span>{status.text}</span>
+                <span data-fit-pieces>{status.text}</span>
               </p>
+              <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1.5 pl-4 font-mono text-[11.5px] leading-[1.5] tabular-nums">
+                <dt className="text-muted">Budget</dt>
+                <dd data-fit-budget data-tone={status.budget.tone} className="min-w-0">
+                  <span className={`inline-block rounded-full border px-2.5 py-0.5 ${PILL[status.budget.tone === "ok" ? "clear" : "pinch"]}`}>
+                    {status.budget.text}
+                  </span>
+                  <span className="ml-2 text-muted">excl. tax and shipping</span>
+                </dd>
+                <dt className="text-muted">Walkability</dt>
+                <dd data-fit-walkability data-tone={walk.tone} className="min-w-0">
+                  <span className={`inline-block max-w-full rounded-full border px-2.5 py-0.5 ${PILL[walk.tone]}`}>{walk.label}</span>
+                  <span className="mt-1 block font-sans text-[12.5px] leading-[1.5] text-muted">{walk.note}</span>
+                </dd>
+              </dl>
               {status.detail && <p className="mt-1.5 pl-4 text-[13px] leading-[1.55] text-accent">{status.detail}</p>}
               {loadedFrom && (
                 <p data-plan-loaded className="mt-1.5 pl-4 font-mono text-[11.5px] leading-[1.6] text-muted">
@@ -1616,18 +1776,30 @@ export function RoomArchitect() {
                       {rescuePlan.reached
                         ? `${rescuePlan.swaps.length} ${rescuePlan.swaps.length === 1 ? "swap" : "swaps"} to ${money(rescuePlan.after)}. Items you own stay put${rescuePlan.verifiedReplaced === 0 ? " and verified links stay linked" : ""}.`
                         : rescuePlan.swaps.length
-                          ? `The closest swaps get to ${money(rescuePlan.after)}, still ${money(rescuePlan.after - budget)} over.`
+                          ? `No set of swaps reaches your ${money(budget)} cap. The cheapest valid plan comes to ${money(rescuePlan.after)}. Items you own stay put.`
                           : "No cheaper same-category piece fits this floorplan. Raise the cap or mark a piece as owned."}
                     </p>
-                    <button
-                      type="button"
-                      data-rescue-apply
-                      disabled={rescuePlan.swaps.length === 0}
-                      onClick={autoFit}
-                      className="mt-2.5 h-11 w-full rounded-full bg-accent px-5 text-[13.5px] font-semibold text-[#F5F2EB] transition-[filter,opacity] duration-200 hover:brightness-110 disabled:pointer-events-none disabled:opacity-35"
-                    >
-                      Auto-Fit Under {money(budget)}
-                    </button>
+                    <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2">
+                      <button
+                        type="button"
+                        data-rescue-apply
+                        data-reached={rescuePlan.reached}
+                        disabled={rescuePlan.swaps.length === 0}
+                        onClick={autoFit}
+                        className="h-11 w-full rounded-full bg-accent px-5 text-[13.5px] font-semibold text-[#F5F2EB] transition-[filter,opacity] duration-200 hover:brightness-110 disabled:pointer-events-none disabled:opacity-35 sm:w-auto"
+                      >
+                        {rescuePlan.swaps.length === 0
+                          ? "No cheaper swaps fit"
+                          : rescuePlan.reached
+                            ? `Auto-Fit Under ${money(budget)}`
+                            : `Apply cheapest swaps · ${money(rescuePlan.after)}`}
+                      </button>
+                      {!rescuePlan.reached && rescuePlan.swaps.length > 0 && (
+                        <p data-rescue-shortfall className="font-mono text-[12.5px] leading-[1.4] tabular-nums text-accent">
+                          {money(rescuePlan.after - budget)} over your {money(budget)} cap
+                        </p>
+                      )}
+                    </div>
                   </>
                 ) : (
                   rescue && (
@@ -1681,6 +1853,10 @@ export function RoomArchitect() {
                 No task or floor lamp placed yet — add a lamp to preview warm 2700K zones
               </p>
             )}
+            <div id="architect-plan-wrap" className="scroll-mt-[92px]">
+            <p data-plan-instructions className="border-b border-line px-4 py-2 font-mono text-[11.5px] leading-[1.5] text-muted sm:px-5">
+              Drag any corner in 6″ steps. Slide the door or window along a wall.
+            </p>
             <svg
               ref={svgRef}
               id="architect-plan"
@@ -2072,6 +2248,7 @@ export function RoomArchitect() {
                 )}
               </AnimatePresence>
             </svg>
+            </div>
           </motion.div>
         </div>
       </div>

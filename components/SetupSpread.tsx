@@ -6,6 +6,7 @@ import { briefFor } from "@/data/roomBriefs";
 import { type Setup, setupTotal } from "@/data/setups";
 import { money } from "@/lib/format";
 import { loadRoomBrief } from "@/lib/planBridge";
+import { formatFeetInches } from "@/lib/roomEngine";
 import { fitFacts, planRectangle, type FitFacts } from "@/lib/roomFit";
 import { HotspotCanvas, useHotspots } from "./HotspotCanvas";
 import { ProductList } from "./ProductList";
@@ -114,14 +115,24 @@ export const SetupSpread = forwardRef<HTMLElement, { setup: Setup; flip: boolean
             Room total <span className="ml-2 text-[18px] text-ink">{money(setupTotal(setup))}</span>
           </p>
           {brief && (
-            <button
-              type="button"
-              data-test-setup={setup.id}
-              onClick={() => loadRoomBrief(setup.title, brief)}
-              className="h-11 w-full rounded-full bg-ink px-5 text-[13.5px] font-semibold text-canvas transition-transform duration-200 hover:-translate-y-px sm:w-auto"
-            >
-              Test this setup on my budget →
-            </button>
+            <div className="flex w-full flex-wrap items-center gap-x-4 gap-y-2 sm:w-auto">
+              <button
+                type="button"
+                data-test-setup={setup.id}
+                onClick={() => loadRoomBrief(setup.title, brief, { keepRoom: true })}
+                className="h-11 w-full rounded-full bg-ink px-5 text-[13.5px] font-semibold text-canvas transition-transform duration-200 hover:-translate-y-px sm:w-auto"
+              >
+                Test this setup on my budget →
+              </button>
+              <button
+                type="button"
+                data-load-example={setup.id}
+                onClick={() => loadRoomBrief(setup.title, brief)}
+                className="min-h-11 text-[13px] text-muted underline underline-offset-4 hover:text-ink"
+              >
+                Load example room ({formatFeetInches(brief.widthFt * 12)} × {formatFeetInches(brief.lengthFt * 12)})
+              </button>
+            </div>
           )}
           <button
             type="button"

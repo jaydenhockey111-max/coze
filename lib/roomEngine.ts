@@ -1630,8 +1630,10 @@ export function leanestEssentials(style: Style | "Any", owned: readonly OwnedKey
 
 export interface PlanStatus {
   tone: "ok" | "warn";
-  /** The one-line readout, such as `Bed kept • Desk kept • Chair owned • $285 left (excl. tax/shipping)`. */
+  /** What happened to the bed, desk and chair, such as `Bed kept • Desk kept • Chair owned`. Says nothing about money or walkways. */
   text: string;
+  /** The money line on its own, such as `Under budget · $262.99 / $300`. */
+  budget: { tone: "ok" | "warn"; text: string };
   /** A plain sentence explaining a warning. Empty when the plan is fine. */
   detail: string;
 }
@@ -1643,12 +1645,15 @@ export interface PlanStatus {
 export function planStatus(layout: RoomLayout, money: (n: number) => string): PlanStatus {
   const parts = layout.essentials.map((e) => {
     if (e.state === "kept") return `${e.label} kept`;
-    if (e.state === "owned") return `${e.label} owned, fits`;
+    if (e.state === "owned") return `${e.label} owned`;
     return e.reason === "style" ? `No ${e.label.toLowerCase()} in this style` : `${e.label} doesn\u2019t fit`;
   });
   const missing = layout.essentials.filter((e) => e.state === "missing");
-  const money$ = layout.overBy > 0 ? `${money(layout.overBy)} over` : `${money(layout.remaining)} left`;
-  const text = `${parts.join(" \u2022 ")} \u2022 ${money$} (excl. tax/shipping)`;
+  const text = parts.join(" \u2022 ");
+  const budget: PlanStatus["budget"] =
+    layout.overBy > 0
+      ? { tone: "warn", text: `Over budget \u00b7 ${money(layout.total)} / ${money(layout.budget)}` }
+      : { tone: "ok", text: `Under budget \u00b7 ${money(layout.total)} / ${money(layout.budget)}` };
 
   const names = (list: EssentialStatus[]) => list.map((e) => e.label.toLowerCase()).join(" and ");
   const details: string[] = [];
@@ -1663,5 +1668,5 @@ export function planStatus(layout: RoomLayout, money: (n: number) => string): Pl
       `No layout keeps a bed, desk and chair inside ${money(layout.budget)}. The leanest set that fits comes to ${money(layout.total)}, ${money(layout.overBy)} over. Raise the cap or mark a piece as already owned.`,
     );
   }
-  return { tone: details.length ? "warn" : "ok", text, detail: details.join(" ") };
+  return { tone: details.length ? "warn" : "ok", text, budget, detail: details.join(" ") };
 }

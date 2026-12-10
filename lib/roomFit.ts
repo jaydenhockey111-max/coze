@@ -171,6 +171,8 @@ export interface ClearanceMap {
   /** Every pinch on the plan, including any beyond the ones drawn. */
   pinchCount: number;
   tightest: number | null;
+  /** The zone behind `tightest`: the two objects (or object and wall or door swing) that make the narrowest gap. */
+  tightestZone: ClearanceZone | null;
   /** True when anything pinches or the door swing is blocked: the overlay opens by itself. */
   crowded: boolean;
 }
@@ -351,6 +353,7 @@ export function clearanceMap(layout: RoomLayout, swing = DOOR_SWING): ClearanceM
     zones: [...pinches.slice(0, MAX_PINCH_SHOWN), ...shownComfy],
     pinchCount: pinches.length,
     tightest: all.length ? all[0]!.inches : null,
+    tightestZone: all[0] ?? null,
     crowded: pinches.length > 0 || (door?.blockedBy.length ?? 0) > 0,
   };
 }
@@ -484,4 +487,47 @@ export function deltaBadges(d: LayoutDelta, fmt: (n: number) => string): DeltaBa
   if (d.walkway !== null && d.walkway > 0) out.push({ tone: "good", text: `+${d.walkway}″ walkway gained` });
   else if (d.walkway !== null && d.walkway < 0) out.push({ tone: "cost", text: `−${-d.walkway}″ walkway lost` });
   return out;
+}
+
+/* ───────────── Walkability readout ───────────── */
+
+export interface Walkability {
+  tone: "pinch" | "snug" | "clear" | "none";
+  /** The pill: `Tight pinch (10″)` or `Clear walkways · 28″ min`. */
+  label: string;
+  /** Plain English naming what makes the tightest gap. */
+  note: string;
+}
+
+const NOUN: Record<string, string> = {
+  desk: "desk",
+  seating: "chair",
+  bed_sofa: "bed",
+  lighting: "lamp",
+  rug: "rug",
+  storage: "storage unit",
+  tech_decor: "decor",
+};
+
+/** Names the tightest gap in words: which two pieces, or which piece and the wall or the door swing. */
+export function walkability(map: ClearanceMap, layout: RoomLayout): Walkability {
+  const z = map.tightestZone;
+  if (!z) return { tone: "none", label: "No walkway to measure", note: "No two pieces, or piece and wall, face each other closely enough to need a gap." };
+  const pieces = z.between.map((id) => layout.placed.find((p) => p.item.id === id)).filter((p): p is PlacedItem => !!p);
+  const nouns = pieces.map((p) => NOUN[p.item.category] ?? "piece");
+  const names = pieces.map((p, i) => {
+    const same = nouns.filter((n) => n === nouns[i]).length > 1;
+    return `${p.owned ? "your " : "the "}${nouns[i]}${same ? ` (${p.item.name})` : ""}`;
+  });
+  const a = names[0] ?? "a piece";
+  const other = z.kind === "wall" ? "the wall" : z.kind === "door" ? "the door swing" : (names[1] ?? "another piece");
+  const short = (n: string) => n.replace(/^(your|the) /, "").replace(/ \(.*\)$/, "");
+  const shortOther = z.kind === "pieces" ? short(other) : z.kind === "wall" ? "wall" : "door swing";
+  const pair = `${short(a)} & ${shortOther}`;
+  const where = `${a[0]!.toUpperCase()}${a.slice(1)} and ${other}`;
+  if (z.cls === "pinch")
+    return { tone: "pinch", label: `Tight pinch (${z.inches}″) between ${pair}`, note: `${where} leave only ${z.inches}″ to walk through. Under ${PINCH_BELOW}″ is a pinch.` };
+  if (z.cls === "snug")
+    return { tone: "snug", label: `Snug walkway (${z.inches}″) between ${pair}`, note: `${where} leave ${z.inches}″: passable, but ${COMFORT_FROM}″ or more feels open.` };
+  return { tone: "clear", label: `Clear walkways · ${z.inches}″ min`, note: `The narrowest gap is ${z.inches}″, between ${a} and ${other}.` };
 }
