@@ -1,3 +1,5 @@
+import { SITE_HOST } from "@/lib/site";
+
 export function Colophon() {
   return (
     <footer id="colophon" className="relative border-t border-line bg-surface">
@@ -31,7 +33,7 @@ export function Colophon() {
           </div>
         </dl>
         <div className="flex flex-wrap items-baseline justify-between gap-4 border-t border-line pt-6 font-mono text-[12px] text-muted lg:col-span-12">
-          <span>talo.room</span>
+          <span>{SITE_HOST}</span>
           <span>Issue 01 / Spaces Worth Living In</span>
         </div>
       </div>

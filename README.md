@@ -11,4 +11,4 @@ npm run dev
 - `CLAUDE.md` holds the design system: tokens, type, motion and component rules.
 - `npm run typecheck` and `npm run build` must both pass.
 
-Affiliate links point to the placeholder `https://talo.room/go/{productId}`. Swap them for real tracked links before launch.
+Affiliate links point to the placeholder `https://talo-sooty.vercel.app/go/{productId}`. Swap them for real tracked links before launch.

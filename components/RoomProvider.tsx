@@ -6,10 +6,12 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import { isRoomItemId } from "@/lib/roomItems";
+import { SITE_URL } from "@/lib/site";
 
 export type Lighting = "morning" | "night";
 
@@ -17,6 +19,8 @@ interface RoomState {
   saved: string[];
   checked: string[];
   lighting: Lighting;
+  /** True once localStorage has been read. */
+  hydrated: boolean;
   drawerOpen: boolean;
   /** Last item added, used to bump the header counter. */
   lastAdded: string | null;
@@ -33,6 +37,10 @@ interface RoomState {
   setLighting: (l: Lighting) => void;
   setDrawerOpen: (open: boolean) => void;
   shareUrl: () => string;
+  /** The Room Architect's saved working draft (unvalidated), as read from localStorage. */
+  readDraft: () => unknown;
+  /** Saves the working draft next to the saved room, or removes it with null. */
+  saveDraft: (draft: object | null) => void;
 }
 
 const RoomContext = createContext<RoomState | null>(null);
@@ -75,6 +83,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [lastAdded, setLastAdded] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
+  const draftRef = useRef<unknown>(null);
 
   // Hydrate from localStorage, then merge any ?room= share link.
   useEffect(() => {
@@ -83,7 +92,8 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     try {
       const raw = readStoredRoom();
       if (raw) {
-        const parsed = JSON.parse(raw) as { saved?: unknown; checked?: unknown; lighting?: unknown };
+        const parsed = JSON.parse(raw) as { saved?: unknown; checked?: unknown; lighting?: unknown; draft?: unknown };
+        draftRef.current = parsed.draft ?? null;
         nextSaved = validIds(parsed.saved);
         nextChecked = validIds(parsed.checked);
         if (parsed.lighting === "night" || parsed.lighting === "morning") {
@@ -111,7 +121,12 @@ export function RoomProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!hydrated) return;
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ saved, checked, lighting }));
+    try {
+      const draft = draftRef.current ?? undefined;
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ saved, checked, lighting, draft }));
+    } catch {
+      // Storage full or blocked: the room still works for this visit.
+    }
   }, [saved, checked, lighting, hydrated]);
 
   // Before hydration the inline script in layout.tsx owns data-light.
@@ -146,13 +161,29 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     setChecked((c) => c.filter((x) => x !== id));
   }, []);
 
+  const readDraft = useCallback(() => draftRef.current, []);
+  const saveDraft = useCallback((draft: object | null) => {
+    draftRef.current = draft;
+    try {
+      const cur = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "{}") as Record<string, unknown>;
+      if (draft) cur.draft = draft;
+      else delete cur.draft;
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(cur));
+    } catch {
+      // Storage full or blocked: the room still works for this visit.
+    }
+  }, []);
+
   const value = useMemo<RoomState>(
     () => ({
       saved,
       checked,
       lighting,
+      hydrated,
       drawerOpen,
       lastAdded,
+      readDraft,
+      saveDraft,
       isSaved: (id) => saved.includes(id),
       toggleSaved: (id) => (saved.includes(id) ? remove(id) : add(id)),
       add,
@@ -168,14 +199,13 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       setLighting: setLightingState,
       setDrawerOpen,
       shareUrl: () => {
-        const url = new URL(window.location.href);
-        url.hash = "";
-        url.search = "";
+        const url = new URL(SITE_URL);
+        url.pathname = window.location.pathname;
         if (saved.length) url.searchParams.set("room", saved.join(","));
         return url.toString();
       },
     }),
-    [saved, checked, lighting, drawerOpen, lastAdded, add, addMany, replace, remove],
+    [saved, checked, lighting, hydrated, drawerOpen, lastAdded, readDraft, saveDraft, add, addMany, replace, remove],
   );
 
   return <RoomContext.Provider value={value}>{children}</RoomContext.Provider>;

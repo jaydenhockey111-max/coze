@@ -4,6 +4,7 @@ import { AnimatePresence, LayoutGroup, motion, useInView } from "framer-motion";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { SETUPS, type Budget, type Mood } from "@/data/setups";
 import { FilterDock } from "./FilterDock";
+import { FitCheck } from "./FitCheck";
 import { SetupSpread } from "./SetupSpread";
 
 export function Rooms() {
@@ -30,9 +31,11 @@ export function Rooms() {
           The six rooms
         </h2>
         <p className="max-w-[44ch] text-[15px] leading-[1.65] text-muted lg:col-span-4 lg:col-start-9">
-          Filter by the feeling you&rsquo;re after or what you want to spend. Curated pieces &amp; close matches to recreate the look — prices reflect typical retail estimates.
+          Each room has a job: a real footprint, a target budget and a floor plan that works. Test any of them on your own budget, or filter by feeling and spend. Prices are typical retail estimates.
         </p>
       </div>
+
+      <FitCheck />
 
       <LayoutGroup>
         <div className="flex flex-col gap-20 lg:gap-28">

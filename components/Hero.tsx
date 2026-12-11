@@ -5,6 +5,7 @@ import type { MouseEvent } from "react";
 import { pilotRoomHref } from "@/data/catalog";
 import { FEATURED_ID, SETUPS, setupTotal } from "@/data/setups";
 import { money } from "@/lib/format";
+import { SITE_HOST } from "@/lib/site";
 import { HotspotCanvas, useHotspots } from "./HotspotCanvas";
 import { ProductList } from "./ProductList";
 
@@ -42,9 +43,9 @@ export function Hero() {
             animate={{ opacity: 1 }}
             transition={{ delay: 0.5 }}
           >
-            <span>No. 01</span>
-            <span className="text-muted">Spaces worth living in</span>
-            <span>talo.room</span>
+            <span className="whitespace-nowrap">No. 01</span>
+            <span className="text-muted max-sm:hidden">Spaces worth living in</span>
+            <span className="whitespace-nowrap">{SITE_HOST}</span>
           </motion.div>
           <div aria-hidden className="flex items-end overflow-hidden font-serif leading-[0.78] tracking-[-0.055em] text-[clamp(7.5rem,24vw,21rem)]">
             {"TALO".split("").map((ch, i) => (
@@ -74,7 +75,18 @@ export function Hero() {
             transition={{ duration: 1.2, ease: EASE, delay: 0.45 }}
           />
 
-          <div aria-hidden className="mt-5 grid gap-x-8 gap-y-3 sm:grid-cols-[auto_1fr] sm:items-baseline">
+          <motion.p
+            data-hero-subhead
+            className="mt-5 max-w-[34ch] font-serif text-[clamp(1.5rem,2.5vw,2.15rem)] leading-[1.18] tracking-[-0.015em]"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.9, ease: EASE, delay: 0.7 }}
+          >
+            Test if a room&rsquo;s exact look fits your space and your budget&mdash;with real dimensions, existing-bed
+            stand-ins, and verified links.
+          </motion.p>
+
+          <div aria-hidden className="mt-8 grid gap-x-8 gap-y-3 sm:grid-cols-[auto_1fr] sm:items-baseline">
             <motion.p
               className="font-mono text-[12px] text-muted"
               initial={{ opacity: 0 }}
@@ -96,15 +108,11 @@ export function Hero() {
           </div>
 
           <motion.div
-            className="mt-10 flex flex-col gap-6"
+            className="mt-8 flex flex-col gap-4"
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.9, ease: EASE, delay: 0.9 }}
           >
-            <p className="max-w-[46ch] text-[16px] leading-[1.65] text-muted">
-              Tell us your budget and what you already own, and we will draw a furnished plan to fit your room.
-              Or start from six rooms worth copying: tap a terracotta pin, then save the piece to My Room.
-            </p>
             <div className="flex flex-wrap items-center gap-3">
               <a
                 href="#plan"
@@ -118,19 +126,20 @@ export function Hero() {
                 </span>
               </a>
               <a
-                href={pilotRoomHref()}
-                className="inline-flex min-h-12 items-center rounded-full border border-ink px-6 text-[14px] font-semibold hover:bg-ink hover:text-canvas"
-              >
-                Open the verified bedroom and desk pilot
-              </a>
-              <a
                 href="#rooms"
                 data-cta-browse
                 className="inline-flex h-12 items-center justify-center rounded-full border border-ink px-6 text-[14px] font-semibold transition-colors duration-200 hover:bg-ink hover:text-canvas"
               >
-                Browse the 6 Rooms
+                Test the 6 Room Setups
               </a>
             </div>
+            <a
+              href={pilotRoomHref()}
+              data-cta-pilot
+              className="inline-flex min-h-11 w-fit items-center text-[13.5px] text-muted underline underline-offset-4 hover:text-ink"
+            >
+              Or open the verified bedroom and desk pilot →
+            </a>
           </motion.div>
 
           <motion.nav

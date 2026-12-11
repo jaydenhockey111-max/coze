@@ -78,6 +78,8 @@ export interface CatalogItem {
   tall?: boolean;
 }
 
+import { SETUPS } from "./setups";
+
 const unsplash = (id: string) =>
   `https://images.unsplash.com/photo-${id}?w=800&h=800&fit=crop&q=80&auto=format`;
 
@@ -1042,8 +1044,87 @@ export const CATALOG: CatalogItem[] = [
   }),
 ];
 
+/* ───────────────── Lookbook rooms as plannable pieces ─────────────────
+ * Every product pinned in a lookbook photo, given a plan footprint so "Test this
+ * setup on my budget" can place the exact pieces and total the card shows.
+ * They are estimates (no verified listing), they never join the planner's own
+ * pool, and they resolve only through the indexes below. Footprints are plan-view
+ * bounding boxes in inches, rounded from each maker's published size.
+ */
+
+type Fit = Pick<CatalogItem, "category" | "widthInches" | "depthInches" | "mount"> & { tall?: boolean };
+
+const LOOKBOOK_FIT: Record<string, Fit> = {
+  "paper-room-aj-lamp": { category: "lighting", widthInches: 8, depthInches: 8, mount: "surface" },
+  "paper-room-bud-vase": { category: "tech_decor", widthInches: 4, depthInches: 4, mount: "surface" },
+  "paper-room-trestle-desk": { category: "desk", widthInches: 55, depthInches: 26, mount: "floor" },
+  "paper-room-bentwood-chair": { category: "seating", widthInches: 20, depthInches: 20, mount: "tuck" },
+  "paper-room-desk-sleeve": { category: "tech_decor", widthInches: 12, depthInches: 9, mount: "surface" },
+  "paper-room-linen-runner": { category: "rug", widthInches: 24, depthInches: 72, mount: "underlay" },
+
+  "filament-walnut-pipe-lamp": { category: "lighting", widthInches: 6, depthInches: 6, mount: "surface" },
+  "filament-walnut-laptop-riser": { category: "tech_decor", widthInches: 11, depthInches: 8, mount: "surface" },
+  "filament-walnut-radio": { category: "tech_decor", widthInches: 8, depthInches: 4, mount: "surface" },
+  "filament-walnut-desk-pad": { category: "tech_decor", widthInches: 20, depthInches: 10, mount: "surface" },
+  "filament-walnut-butcher-top": { category: "desk", widthInches: 55, depthInches: 24, mount: "floor" },
+
+  "afterglow-rig-tower": { category: "tech_decor", widthInches: 9, depthInches: 17, mount: "floor" },
+  "afterglow-rig-monitor": { category: "tech_decor", widthInches: 32, depthInches: 10, mount: "surface" },
+  "afterglow-rig-light-bar": { category: "lighting", widthInches: 20, depthInches: 4, mount: "surface" },
+  "afterglow-rig-keyboard": { category: "tech_decor", widthInches: 14, depthInches: 5, mount: "surface" },
+  "afterglow-rig-desk-mat": { category: "tech_decor", widthInches: 12, depthInches: 8, mount: "surface" },
+  "afterglow-rig-oak-desk": { category: "desk", widthInches: 94, depthInches: 30, mount: "floor" },
+
+  "long-living-gallery-frames": { category: "tech_decor", widthInches: 36, depthInches: 2, mount: "surface" },
+  "long-living-ficus": { category: "tech_decor", widthInches: 20, depthInches: 20, mount: "floor", tall: true },
+  "long-living-coffee-table": { category: "storage", widthInches: 21, depthInches: 21, mount: "floor" },
+  "long-living-leather-sofa": { category: "bed_sofa", widthInches: 87, depthInches: 37, mount: "floor" },
+  "long-living-lounge-chair": { category: "seating", widthInches: 28, depthInches: 30, mount: "floor" },
+  "long-living-basket": { category: "tech_decor", widthInches: 16, depthInches: 16, mount: "floor" },
+
+  "low-hours-pendant": { category: "lighting", widthInches: 8, depthInches: 8, mount: "surface" },
+  "low-hours-canvas-pair": { category: "tech_decor", widthInches: 26, depthInches: 2, mount: "surface" },
+  "low-hours-channel-bed": { category: "bed_sofa", widthInches: 86, depthInches: 64, mount: "floor" },
+  "low-hours-fleece-stools": { category: "seating", widthInches: 16, depthInches: 16, mount: "floor" },
+  "low-hours-table-lamp": { category: "lighting", widthInches: 8, depthInches: 8, mount: "surface" },
+  "low-hours-zebra-rug": { category: "rug", widthInches: 60, depthInches: 84, mount: "underlay" },
+
+  "greenhouse-table-arc-lamp": { category: "lighting", widthInches: 12, depthInches: 12, mount: "floor", tall: true },
+  "greenhouse-table-olive-stem": { category: "tech_decor", widthInches: 6, depthInches: 6, mount: "surface" },
+  "greenhouse-table-cafe-table": { category: "desk", widthInches: 24, depthInches: 24, mount: "floor" },
+  "greenhouse-table-chair": { category: "seating", widthInches: 18, depthInches: 20, mount: "tuck" },
+  "greenhouse-table-planter": { category: "tech_decor", widthInches: 18, depthInches: 18, mount: "floor", tall: true },
+  "greenhouse-table-shag-rug": { category: "rug", widthInches: 48, depthInches: 48, mount: "underlay" },
+};
+
+/** The plan id of a lookbook product. Prefixed with its zone so it reads like every other catalog id. */
+export const lookbookItemId = (productId: string): string => {
+  const fit = LOOKBOOK_FIT[productId];
+  if (!fit) throw new Error(`No plan footprint for lookbook product ${productId}`);
+  return `${fit.category}-${productId}`;
+};
+
+const LOOKBOOK_ITEMS: CatalogItem[] = SETUPS.flatMap((setup) =>
+  setup.products.map((product): CatalogItem => {
+    const fit = LOOKBOOK_FIT[product.id];
+    if (!fit) throw new Error(`No plan footprint for lookbook product ${product.id}`);
+    return {
+      ...fit,
+      id: `${fit.category}-${product.id}`,
+      name: product.name,
+      brand: product.brand,
+      price: product.price,
+      styles: [setup.mood],
+      materialNote: product.note,
+      imageUrl: `https://images.unsplash.com/photo-${setup.photo}?w=800&h=800&fit=crop&q=80&auto=format`,
+      affiliateUrl: product.href,
+      retail: { provenance: ESTIMATE_PROVENANCE },
+    };
+  }),
+);
+
 export const CATALOG_BY_ID: ReadonlyMap<string, CatalogItem> = new Map(
-  CATALOG.map((i) => [i.id, i]),
+  [...CATALOG, ...LOOKBOOK_ITEMS].map((i) => [i.id, i]),
 );
 
 export const catalogItem = (id: string) => CATALOG_BY_ID.get(id);
@@ -1051,7 +1132,9 @@ export const catalogItem = (id: string) => CATALOG_BY_ID.get(id);
 export const itemsForStyle = (style: Style) => CATALOG.filter((i) => i.styles.includes(style));
 
 /** Every catalog item by id, for share links and the My Room drawer. */
-export const CATALOG_INDEX: Record<string, CatalogItem> = Object.fromEntries(CATALOG.map((i) => [i.id, i]));
+export const CATALOG_INDEX: Record<string, CatalogItem> = Object.fromEntries(
+  [...CATALOG, ...LOOKBOOK_ITEMS].map((i) => [i.id, i]),
+);
 
 /** Compact bedroom and desk editorial plan, using verified US retailer listings. */
 const PILOT_IDS = [

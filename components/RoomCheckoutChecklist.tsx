@@ -6,6 +6,7 @@ import { ESTIMATE_PROVENANCE, type Retail } from "@/data/catalog";
 import { ProvenanceTag } from "./ProvenanceTag";
 import { RetailLink } from "./RetailLink";
 import { money } from "@/lib/format";
+import { SITE_URL } from "@/lib/site";
 
 export interface CheckoutItem {
   id: string;
@@ -41,7 +42,7 @@ export function RoomCheckoutChecklist({ items, checked, total, onToggle }: Props
     ]),
     "",
     `Est. merchandise subtotal (excl. tax/shipping) — ${money(total)}`,
-    "talo.room",
+    SITE_URL,
   ].join("\n");
 
   const copyShoppingList = async () => {

@@ -60,20 +60,24 @@ export function ProductList({ setup, hotspots, compact = false }: { setup: Setup
               whileTap={{ scale: 0.85 }}
               aria-pressed={saved}
               aria-label={saved ? `Remove ${product.name} from My Room` : `Add ${product.name} to My Room`}
-              className={`grid size-8 shrink-0 place-items-center rounded-full border text-[15px] transition-colors duration-200 ${
-                saved ? "border-accent bg-accent text-[#F5F2EB]" : "border-line hover:border-ink"
-              }`}
+              className="group -my-1.5 -mr-1.5 grid size-11 shrink-0 place-items-center"
             >
-              <AnimatePresence mode="popLayout" initial={false}>
-                <motion.span
-                  key={saved ? "y" : "n"}
-                  initial={{ rotate: -90, scale: 0 }}
-                  animate={{ rotate: 0, scale: 1 }}
-                  exit={{ rotate: 90, scale: 0 }}
-                >
-                  {saved ? "✓" : "+"}
-                </motion.span>
-              </AnimatePresence>
+              <span
+                className={`grid size-8 place-items-center rounded-full border text-[15px] transition-colors duration-200 ${
+                  saved ? "border-accent bg-accent text-[#F5F2EB]" : "border-line group-hover:border-ink"
+                }`}
+              >
+                <AnimatePresence mode="popLayout" initial={false}>
+                  <motion.span
+                    key={saved ? "y" : "n"}
+                    initial={{ rotate: -90, scale: 0 }}
+                    animate={{ rotate: 0, scale: 1 }}
+                    exit={{ rotate: 90, scale: 0 }}
+                  >
+                    {saved ? "✓" : "+"}
+                  </motion.span>
+                </AnimatePresence>
+              </span>
             </motion.button>
           </li>
         );

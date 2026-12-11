@@ -155,6 +155,8 @@ export interface PlacedItem {
   clearance: OBox;
   /** A piece the person already owns: it takes floor space but costs $0 and is not for sale. */
   owned?: boolean;
+  /** Set on the pieces of the lounge zone the planner adds to larger rooms. */
+  zone?: "lounge";
 }
 
 /** Pieces a person may already own. Each takes real floor space and adds no cost. */
@@ -221,6 +223,42 @@ export interface RoomLayout {
   keepOut: OBox[];
   /** Inputs that were clamped or dropped, in plain words. */
   warnings: string[];
+  /** Floor area in square feet. */
+  areaSqFt: number;
+  /** How much room there is to furnish: compact, medium or large. */
+  tier: SizeTier;
+  /** The working, sleeping and lounge zones the plan ended up with. */
+  zones: ZoneSummary[];
+  /** Pieces of a second zone left out, and why. Empty when nothing was trimmed. */
+  zoneTrims: ZoneTrim[];
+}
+
+/** Under 140 sq ft the room stays one tight perimeter; 140–260 adds a lounge corner; over 260 it opens up. */
+export const COMPACT_BELOW_SQFT = 140;
+export const LARGE_ABOVE_SQFT = 260;
+/** From this area a lounge can float in the middle of the room as an island. */
+export const ISLAND_FROM_SQFT = 220;
+/** Clear floor kept on every side of a floating island, inches. */
+export const ISLAND_WALKWAY = 30;
+
+export type SizeTier = "compact" | "medium" | "large";
+
+export const sizeTier = (sqFt: number): SizeTier =>
+  sqFt < COMPACT_BELOW_SQFT ? "compact" : sqFt <= LARGE_ABOVE_SQFT ? "medium" : "large";
+
+export interface ZoneSummary {
+  id: "work" | "sleep" | "lounge";
+  label: string;
+  itemIds: string[];
+}
+
+export interface ZoneTrim {
+  zone: "Lounge island" | "Lounge corner";
+  /** Plain names of the pieces left out, such as `floor lamp`. */
+  left: string[];
+  /** Plain names of the pieces kept. */
+  kept: string[];
+  reason: "budget" | "space";
 }
 
 /* ───────────────────────────── Units ───────────────────────────── */
@@ -669,6 +707,8 @@ interface Ctx {
   shelves: Map<string, [number, number][]>;
   /** Wall-local position of each placed floor item, for surface packing. */
   local: Map<string, { wall: string; u: number; along: number; deep: number }>;
+  /** Set only while an essential (bed, desk, chair) retries after every piece-by-door-swing-safe spot failed. */
+  relaxDoorPassage?: boolean;
 }
 
 const centreDist = (a: OBox, b: OBox) => Math.hypot(a.cx - b.cx, a.cy - b.cy);
@@ -686,9 +726,44 @@ function bodies(ctx: Ctx) {
   return ctx.placed.filter((p) => p.item.mount !== "underlay" && p.item.mount !== "surface");
 }
 
+/** How far an inward door swings, in inches. Matches the swing arc the clearance overlay draws. */
+const DOOR_ARC = 30;
+/** No piece may leave less than this between itself and a door's swing: a gap that narrow is a trap, not a way through. */
+export const MIN_PASSAGE = 18;
+
+/**
+ * Gap in inches between a floor piece and the swing arc of an inward door, measured the way
+ * the clearance overlay does (hinge to the nearest point of the piece's bounds, less the swing).
+ * Null when the piece sits behind the hinge, where the door never opens toward it.
+ */
+function doorSwingGap(ctx: Ctx, body: OBox): number | null {
+  let tightest: number | null = null;
+  const bb = aabb(corners(body));
+  for (const o of ctx.openings) {
+    if (o.kind !== "door" || o.swing === "out") continue;
+    const wall = ctx.byId.get(o.wall);
+    if (!wall || wall.curved) continue;
+    const hinge = framePoint(wall, o.offsetInches, 0);
+    const cx = Math.min(bb.x + bb.w, Math.max(bb.x, hinge.x));
+    const cy = Math.min(bb.y + bb.h, Math.max(bb.y, hinge.y));
+    const dist = Math.hypot(cx - hinge.x, cy - hinge.y);
+    if (dist < 1e-6) return -1;
+    const dx = (cx - hinge.x) / dist;
+    const dy = (cy - hinge.y) / dist;
+    if (dx * wall.n.x + dy * wall.n.y < -0.01 || dx * wall.d.x + dy * wall.d.y < -0.01) continue;
+    const gap = dist - DOOR_ARC;
+    if (tightest === null || gap < tightest) tightest = gap;
+  }
+  return tightest;
+}
+
 function fits(ctx: Ctx, item: CatalogItem, body: OBox, zone: OBox, ignore?: PlacedItem) {
   if (!onFloor(body, ctx.floor) || !onFloor(zone, ctx.floor)) return false;
   if (ctx.doors.some((d) => boxesOverlap(d, body))) return false;
+  if (!ctx.relaxDoorPassage && item.mount === "floor" && item.category !== "tech_decor") {
+    const gap = doorSwingGap(ctx, body);
+    if (gap !== null && gap < MIN_PASSAGE) return false;
+  }
   // A desk's knee space is where the chair goes, so it must not sit in a door swing either.
   if (item.category === "desk" && ctx.doors.some((d) => boxesOverlap(d, zone))) return false;
   if (item.tall && ctx.windows.some((w) => boxesOverlap(w, body))) return false;
@@ -769,7 +844,7 @@ function score(ctx: Ctx, item: CatalogItem, s: Segment, u: number, body: OBox): 
 }
 
 /** Backs a piece onto the best free stretch of any straight wall, angled walls included. */
-function placeOnWall(ctx: Ctx, item: CatalogItem): PlacedItem | null {
+function placeOnWall(ctx: Ctx, item: CatalogItem, bias?: (body: OBox) => number): PlacedItem | null {
   const along = item.widthInches;
   const deep = item.depthInches;
   const front = FRONT_CLEARANCE[item.category];
@@ -786,7 +861,7 @@ function placeOnWall(ctx: Ctx, item: CatalogItem): PlacedItem | null {
       const body = frameBox(seg, u, 0, along, deep);
       const clearance = frameBox(seg, u, 0, along, deep + front);
       if (!fits(ctx, item, body, clearance)) continue;
-      const s = score(ctx, item, seg, u, body);
+      const s = score(ctx, item, seg, u, body) + (bias ? bias(body) : 0);
       if (!best || s > best.s) best = { s, wall: seg.id, u, p: finish(item, body, clearance, seg.id) };
     }
   }
@@ -830,7 +905,7 @@ function placeOnSurface(ctx: Ctx, item: CatalogItem): PlacedItem | null {
     const used = ctx.shelves.get(host.item.id) ?? [];
     const w = item.widthInches;
     const centre = Math.round((loc.along - w) / 2);
-    const tries = isScreen(item)
+    const tries = isScreen(item) && item.category !== "lighting"
       ? [centre]
       : [1, loc.along - w - 1, ...Array.from({ length: Math.floor(loc.along / 2) }, (_, i) => 1 + i * 2)];
     for (const t of tries) {
@@ -846,12 +921,14 @@ function placeOnSurface(ctx: Ctx, item: CatalogItem): PlacedItem | null {
 }
 
 /** Rugs float: centred under the sofa or bed if there is one, else under the desk zone, else the floor. */
-function placeRug(ctx: Ctx, item: CatalogItem): PlacedItem | null {
+function placeRug(ctx: Ctx, item: CatalogItem, at?: Pt): PlacedItem | null {
   const { bounds } = ctx.floor;
   const anchor =
     ctx.placed.find((p) => p.item.category === "bed_sofa") ?? ctx.placed.find((p) => p.item.category === "desk");
-  const cx = anchor ? anchor.clearance.cx : bounds.x + bounds.w / 2;
-  const cy = anchor ? anchor.clearance.cy : bounds.y + bounds.h / 2;
+  const cx = at ? at.x : anchor ? anchor.clearance.cx : bounds.x + bounds.w / 2;
+  const cy = at ? at.y : anchor ? anchor.clearance.cy : bounds.y + bounds.h / 2;
+  // A second rug lies beside the first, never on it.
+  const rugs = at ? ctx.placed.filter((p) => p.item.mount === "underlay") : [];
   let best: { s: number; p: PlacedItem } | null = null;
 
   for (const turned of [false, true]) {
@@ -864,6 +941,7 @@ function placeRug(ctx: Ctx, item: CatalogItem): PlacedItem | null {
         const box: OBox = { cx: x + w / 2, cy: y + h / 2, w: item.widthInches, h: item.depthInches, a: turned ? Math.PI / 2 : 0 };
         if (ctx.doors.some((d) => boxesOverlap(d, box))) continue; // a door must never catch on a rug
         if (!onFloor(box, ctx.floor)) continue;
+        if (rugs.some((r) => boxesOverlap(r.box, box))) continue;
         const s = -Math.hypot(box.cx - cx, box.cy - cy) + ctx.rng() * ctx.jitter;
         if (!best || s > best.s) best = { s, p: finish(item, box, box, null) };
       }
@@ -883,6 +961,364 @@ function place(ctx: Ctx, item: CatalogItem): PlacedItem | null {
     case "floor":
       return placeOnWall(ctx, item);
   }
+}
+
+/* ───────────────────────────── Zones ───────────────────────────── */
+
+/** Distance between a sofa's front and the seats facing it, inches. */
+const CONVERSATION_GAP = 36;
+/** Space between a sofa and the lamp or plant at its end, inches. */
+const END_GAP = 4;
+
+type ZoneRole = "rug" | "sofa" | "chair" | "lamp" | "chair2" | "plant" | "console";
+
+const ROLE_NAME: Record<ZoneRole, string> = {
+  rug: "area rug",
+  sofa: "sofa",
+  chair: "lounge chair",
+  lamp: "floor lamp",
+  chair2: "second lounge chair",
+  plant: "plant",
+  console: "console shelf",
+};
+
+/** Structural pieces and the rug come first, so a tight budget keeps them and trims the dressing. */
+const ROLE_ORDER: ZoneRole[] = ["rug", "sofa", "chair", "lamp", "chair2", "plant", "console"];
+/** What each role should cost, relative to the money left for the second zone. */
+const ROLE_WEIGHT: Record<ZoneRole, number> = { rug: 0.2, sofa: 0.35, chair: 0.16, lamp: 0.1, chair2: 0.16, plant: 0.06, console: 0.12 };
+
+type ZoneKit = Partial<Record<ZoneRole, CatalogItem>>;
+
+/** Whether a catalog piece can play a role in the lounge. */
+const ROLE_FITS: Record<ZoneRole, (i: CatalogItem) => boolean> = {
+  rug: (i) => i.mount === "underlay",
+  sofa: (i) => i.category === "bed_sofa" && i.depthInches <= 42 && i.widthInches >= 60,
+  chair: (i) => i.category === "seating" && i.mount === "floor",
+  chair2: (i) => i.category === "seating" && i.mount === "floor",
+  lamp: (i) => i.category === "lighting" && i.mount === "floor",
+  plant: (i) => i.category === "tech_decor" && i.mount === "floor",
+  console: (i) => i.category === "storage",
+};
+
+/** The angle the room's walls mostly run at, folded into a quarter turn: 0 for any plain rectangle. */
+function dominantAngle(segments: readonly Segment[]): number {
+  let sx = 0;
+  let sy = 0;
+  for (const s of segments) {
+    if (s.curved) continue;
+    const phi = Math.atan2(s.d.y, s.d.x);
+    sx += s.length * Math.cos(4 * phi);
+    sy += s.length * Math.sin(4 * phi);
+  }
+  if (Math.hypot(sx, sy) < 1e-6) return 0;
+  let t = Math.atan2(sy, sx) / 4;
+  if (t < 0) t += Math.PI / 2;
+  return t < 1e-6 || t > Math.PI / 2 - 1e-6 ? 0 : t;
+}
+
+function inBox(p: Pt, b: OBox, pad: number): boolean {
+  const c = Math.cos(b.a);
+  const s = Math.sin(b.a);
+  const dx = p.x - b.cx;
+  const dy = p.y - b.cy;
+  return Math.abs(dx * c + dy * s) <= b.w / 2 + pad && Math.abs(-dx * s + dy * c) <= b.h / 2 + pad;
+}
+
+function wallDistance(p: Pt, outline: readonly Pt[]): number {
+  let d = Infinity;
+  for (let i = 0; i < outline.length; i++) d = Math.min(d, pointSegmentDistance(p, outline[i]!, outline[(i + 1) % outline.length]!));
+  return d;
+}
+
+/** The middle of the floor nobody is using: `margin` clear of every wall and of every piece with its working clearance. */
+function openFloorCentre(ctx: Ctx, margin: number): Pt {
+  const b = ctx.floor.bounds;
+  const live = bodies(ctx);
+  let sx = 0;
+  let sy = 0;
+  let n = 0;
+  for (let x = b.x + 6; x < b.x + b.w; x += 12) {
+    for (let y = b.y + 6; y < b.y + b.h; y += 12) {
+      const p = { x, y };
+      if (!pointInPolygon(p, ctx.floor.outline) || wallDistance(p, ctx.floor.outline) < margin) continue;
+      if (live.some((q) => inBox(p, q.box, margin) || inBox(p, q.clearance, margin))) continue;
+      sx += x;
+      sy += y;
+      n++;
+    }
+  }
+  return n ? { x: sx / n, y: sy / n } : { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+}
+
+/** One piece of the island in the island's own frame: `u` runs across it, `v` runs toward the seats' front. */
+interface IslandPart {
+  item: CatalogItem;
+  u: number;
+  v: number;
+  /** Turn from the island's facing: 0 faces the same way, π faces back. A rug turns a quarter. */
+  r: number;
+  rug?: boolean;
+}
+
+interface IslandPlan {
+  parts: IslandPart[];
+  /** The furniture's own bounds in the island's frame. The rug is walkable, so walkways are measured from these. */
+  u0: number;
+  u1: number;
+  v0: number;
+  v1: number;
+  /** How far the rug falls short of the seating it should lie under, inches. */
+  overhang: number;
+}
+
+/** Lays the island out in its own frame: a sofa (or lead chair) backs it, seats face it, a console divides its back. */
+function planIsland(kit: ZoneKit, turned: boolean): IslandPlan | null {
+  const anchor = kit.sofa ?? kit.chair;
+  if (!anchor) return null;
+  const opp = (kit.sofa ? [kit.chair, kit.chair2] : [kit.chair2]).filter((i): i is CatalogItem => Boolean(i));
+  const parts: IslandPart[] = [{ item: anchor, u: 0, v: 0, r: 0 }];
+  const oppDepth = Math.max(0, ...opp.map((o) => o.depthInches));
+  opp.forEach((o, i) => {
+    const spread = Math.max(o.widthInches / 2 + 6, anchor.widthInches / 4);
+    const u = opp.length === 1 ? 0 : i === 0 ? -spread : spread;
+    parts.push({ item: o, u, v: anchor.depthInches / 2 + CONVERSATION_GAP + o.depthInches / 2, r: Math.PI });
+  });
+  const back = -anchor.depthInches / 2;
+  const { lamp, plant } = kit;
+  if (lamp) parts.push({ item: lamp, u: anchor.widthInches / 2 + lamp.widthInches / 2 + END_GAP, v: back + lamp.depthInches / 2, r: 0 });
+  if (plant) parts.push({ item: plant, u: -(anchor.widthInches / 2 + plant.widthInches / 2 + END_GAP), v: back + plant.depthInches / 2, r: 0 });
+  if (kit.console && kit.sofa) parts.push({ item: kit.console, u: 0, v: back - kit.console.depthInches / 2 - END_GAP, r: Math.PI });
+
+  const seatSpan = opp.length ? anchor.depthInches + CONVERSATION_GAP + oppDepth : anchor.depthInches + 30;
+  let overhang = 0;
+  if (kit.rug) {
+    const ru = turned ? kit.rug.depthInches : kit.rug.widthInches;
+    const rv = turned ? kit.rug.widthInches : kit.rug.depthInches;
+    overhang = Math.max(0, anchor.widthInches + 12 - ru) + Math.max(0, seatSpan - rv) * 0.5;
+    parts.unshift({ item: kit.rug, u: 0, v: back + seatSpan / 2, r: turned ? Math.PI / 2 : 0, rug: true });
+  }
+
+  let u0 = Infinity;
+  let u1 = -Infinity;
+  let v0 = Infinity;
+  let v1 = -Infinity;
+  for (const p of parts) {
+    if (p.rug) continue;
+    const hw = p.item.widthInches / 2;
+    const hh = p.item.depthInches / 2;
+    u0 = Math.min(u0, p.u - hw);
+    u1 = Math.max(u1, p.u + hw);
+    v0 = Math.min(v0, p.v - hh);
+    v1 = Math.max(v1, p.v + hh);
+  }
+  return { parts, u0, u1, v0, v1, overhang };
+}
+
+/**
+ * Floats a lounge island in the middle of the room, square to the room's dominant wall angle,
+ * with `ISLAND_WALKWAY` of clear floor on every side, clear of every piece's working space and of every door swing.
+ * Returns null when no spot on the floor clears all of that.
+ */
+function placeIsland(ctx: Ctx, kit: ZoneKit, target: Pt): PlacedItem[] | null {
+  const plans = [false, true].map((t) => planIsland(kit, t)).filter((p): p is IslandPlan => p !== null);
+  if (plans.length === 0) return null;
+  const theta = dominantAngle(ctx.segments);
+  const b = ctx.floor.bounds;
+  const win = ctx.windows[0];
+  const bed = ctx.placed.find((p) => p.item.category === "bed_sofa");
+  // The island looks out toward the window; with none, it turns its back on the bed.
+  const toward = (x: number, y: number) =>
+    win ? { x: win.cx - x, y: win.cy - y } : bed ? { x: x - bed.box.cx, y: y - bed.box.cy } : null;
+
+  // How far each spot on the floor is from the walls: a cheap way to rule most of the room out.
+  const spots: { c: Pt; wall: number }[] = [];
+  for (let x = b.x; x <= b.x + b.w; x += 6) {
+    for (let y = b.y; y <= b.y + b.h; y += 6) {
+      const c = { x, y };
+      if (pointInPolygon(c, ctx.floor.outline)) spots.push({ c, wall: wallDistance(c, ctx.floor.outline) });
+    }
+  }
+
+  // Score every spot cheaply, then test the best ones until one is clear.
+  const cands: { c: Pt; gA: number; plan: IslandPlan; score: number }[] = [];
+  for (const plan of plans) {
+    const need = Math.min(plan.u1 - plan.u0, plan.v1 - plan.v0) / 2 + ISLAND_WALKWAY;
+    for (let k = 0; k < 4; k++) {
+      const gA = theta + (k * Math.PI) / 2;
+      const f = { x: -Math.sin(gA), y: Math.cos(gA) };
+      for (const { c, wall } of spots) {
+        if (wall < need) continue;
+        let score = -Math.hypot(c.x - target.x, c.y - target.y) - plan.overhang;
+        const look = toward(c.x, c.y);
+        if (look) score += ((f.x * look.x + f.y * look.y) / (Math.hypot(look.x, look.y) || 1)) * 40;
+        cands.push({ c, gA, plan, score });
+      }
+    }
+  }
+  cands.sort((p, q) => q.score - p.score);
+
+  const live = bodies(ctx);
+  const rugs = ctx.placed.filter((p) => p.item.mount === "underlay");
+  for (const { c, gA, plan } of cands) {
+    // The candidate is the furniture's centre; the rug may reach past it into the walkway.
+    const cu = (plan.u0 + plan.u1) / 2;
+    const cv = (plan.v0 + plan.v1) / 2;
+    const eu = { x: Math.cos(gA), y: Math.sin(gA) };
+    const ev = { x: -Math.sin(gA), y: Math.cos(gA) };
+    const boxOf = (part: IslandPart): OBox => ({
+      cx: c.x + (part.u - cu) * eu.x + (part.v - cv) * ev.x,
+      cy: c.y + (part.u - cu) * eu.y + (part.v - cv) * ev.y,
+      w: part.item.widthInches,
+      h: part.item.depthInches,
+      a: gA + part.r,
+    });
+    const walk: OBox = { cx: c.x, cy: c.y, w: plan.u1 - plan.u0 + 2 * ISLAND_WALKWAY, h: plan.v1 - plan.v0 + 2 * ISLAND_WALKWAY, a: gA };
+    if (!onFloor(walk, ctx.floor)) continue;
+    if (ctx.doors.some((d) => boxesOverlap(d, walk))) continue;
+    if (live.some((p) => boxesOverlap(p.box, walk) || boxesOverlap(p.clearance, walk))) continue;
+    const rugPart = plan.parts.find((p) => p.rug);
+    if (rugPart) {
+      const rb = boxOf(rugPart);
+      if (!onFloor(rb, ctx.floor) || ctx.doors.some((d) => boxesOverlap(d, rb)) || rugs.some((r) => boxesOverlap(r.box, rb))) continue;
+    }
+
+    return plan.parts.map((part) => {
+      const box = boxOf(part);
+      const { cx, cy, a } = box;
+      const front = part.rug ? 0 : FRONT_CLEARANCE[part.item.category];
+      const clearance: OBox = front
+        ? { cx: cx - Math.sin(a) * (front / 2), cy: cy + Math.cos(a) * (front / 2), w: box.w, h: box.h + front, a }
+        : box;
+      return { ...finish(part.item, box, clearance, null), zone: "lounge" as const };
+    });
+  }
+  return null;
+}
+
+/** The lounge corner for rooms too snug for an island: a chair and lamp on the wall, a rug laid toward the open floor. */
+function placeCorner(ctx: Ctx, kit: ZoneKit, target: Pt): PlacedItem[] {
+  const out: PlacedItem[] = [];
+  const keep = (p: PlacedItem | null) => {
+    if (!p) return null;
+    const tagged: PlacedItem = { ...p, zone: "lounge" };
+    ctx.placed.push(tagged);
+    out.push(tagged);
+    return tagged;
+  };
+  const near = (pt: Pt, k: number) => (body: OBox) => -Math.hypot(body.cx - pt.x, body.cy - pt.y) * k;
+  const seatItem = kit.chair ?? kit.chair2 ?? kit.sofa;
+  const seat = seatItem ? keep(placeOnWall(ctx, seatItem, near(target, 0.2))) : null;
+  if (kit.lamp) keep(placeOnWall(ctx, kit.lamp, seat ? near({ x: seat.box.cx, y: seat.box.cy }, 0.5) : undefined));
+  if (kit.rug) {
+    const at = seat ? { x: (seat.clearance.cx + target.x) / 2, y: (seat.clearance.cy + target.y) / 2 } : target;
+    keep(placeRug(ctx, kit.rug, at));
+  }
+  // A rug lies under everything else, so it leads the draw order.
+  return out.sort((a, b) => Number(b.item.mount === "underlay") - Number(a.item.mount === "underlay"));
+}
+
+interface ZoneResult {
+  placed: PlacedItem[];
+  island: boolean;
+  trims: ZoneTrim[];
+}
+
+/**
+ * Furnishes the floor beyond the walls. Compact rooms get nothing. Medium rooms get a lounge corner;
+ * from 220 sq ft the lounge floats as an island, and rooms over 260 sq ft are planned as three zones:
+ * work and storage on the perimeter, sleep, and the island between them.
+ */
+function furnishZones(
+  ctx: Ctx,
+  tier: SizeTier,
+  areaSqFt: number,
+  pool: { used: ReadonlySet<string>; styled: readonly CatalogItem[]; exact: readonly CatalogItem[] | null; remaining: number },
+): ZoneResult {
+  if (tier === "compact") return { placed: [], island: false, trims: [] };
+  const wantsIsland = areaSqFt >= ISLAND_FROM_SQFT;
+  const zoneName: ZoneTrim["zone"] = wantsIsland ? "Lounge island" : "Lounge corner";
+  const wanted: ZoneRole[] = wantsIsland
+    ? tier === "large"
+      ? ROLE_ORDER
+      : ROLE_ORDER.filter((r) => r !== "console")
+    : ["rug", "chair", "lamp"];
+
+  // Choose the pieces: from the exact list when there is one, else by price against what is left.
+  const kit: ZoneKit = {};
+  const unaffordable: ZoneRole[] = [];
+  const taken = new Set<string>();
+  let left = pool.remaining;
+  const cheapestOf = (role: ZoneRole) => {
+    const prices = (pool.exact ?? pool.styled).filter((i) => ROLE_FITS[role](i) && !pool.used.has(i.id)).map((i) => i.price);
+    return prices.length ? Math.min(...prices) : 0;
+  };
+  // What the rest of the core set (rug, a seat, a lamp) needs at minimum, so no one piece spends all of it.
+  const coreAfter = (idx: number) => {
+    const later = wanted.slice(idx + 1);
+    const seat = later.includes("sofa") || later.includes("chair") ? Math.min(...(["sofa", "chair"] as ZoneRole[]).filter((r) => later.includes(r)).map(cheapestOf)) : 0;
+    return (later.includes("rug") ? cheapestOf("rug") : 0) + seat + (later.includes("lamp") ? cheapestOf("lamp") : 0);
+  };
+  wanted.forEach((role, idx) => {
+    const cands = (pool.exact ?? pool.styled).filter((i) => ROLE_FITS[role](i) && !pool.used.has(i.id) && !taken.has(i.id));
+    if (cands.length === 0) return;
+    const affordable = pool.exact ? cands : cands.filter((i) => i.price <= left);
+    if (affordable.length === 0) {
+      unaffordable.push(role);
+      return;
+    }
+    // An exact list is placed as given. Otherwise: the piece nearest this role's share of the money,
+    // leaning toward the cheaper side when that keeps the rest of the core set affordable.
+    const lean = Math.min(...affordable.map((i) => i.price));
+    const aim = Math.max(lean, Math.min(pool.remaining * ROLE_WEIGHT[role], left - coreAfter(idx)));
+    const pick = pool.exact ? affordable[0]! : rank(affordable, aim)[0]!;
+    kit[role] = pick;
+    taken.add(pick.id);
+    left -= pick.price;
+  });
+  // A lamp, plant or shelf without anywhere to sit is not a zone: keep the rug, and say the rest was left out.
+  if (!kit.sofa && !kit.chair && !kit.chair2) {
+    for (const r of ["lamp", "plant", "console"] as ZoneRole[]) {
+      if (kit[r]) {
+        delete kit[r];
+        unaffordable.push(r);
+      }
+    }
+  }
+  const chosen = ROLE_ORDER.filter((r) => kit[r]);
+  if (chosen.length === 0) {
+    return { placed: [], island: false, trims: unaffordable.length ? [{ zone: zoneName, left: unaffordable.map((r) => ROLE_NAME[r]), kept: [], reason: "budget" }] : [] };
+  }
+
+  const target = openFloorCentre(ctx, ISLAND_WALKWAY);
+  const trimsFor = (placed: PlacedItem[], island: boolean): ZoneTrim[] => {
+    const here = new Set(placed.map((p) => p.item.id));
+    const keptRoles = chosen.filter((r) => here.has(kit[r]!.id));
+    const shed = chosen.filter((r) => !here.has(kit[r]!.id));
+    const zone: ZoneTrim["zone"] = island ? "Lounge island" : "Lounge corner";
+    const out: ZoneTrim[] = [];
+    if (unaffordable.length) out.push({ zone, left: unaffordable.map((r) => ROLE_NAME[r]), kept: keptRoles.map((r) => ROLE_NAME[r]), reason: "budget" });
+    if (shed.length) out.push({ zone, left: shed.map((r) => ROLE_NAME[r]), kept: keptRoles.map((r) => ROLE_NAME[r]), reason: "space" });
+    return out;
+  };
+
+  if (wantsIsland) {
+    // Shed the dressing first, then the rest, until what is left fits with a clear walkway all round.
+    const attempt: ZoneKit = { ...kit };
+    const order: ZoneRole[] = ["plant", "console", "chair2", "lamp", ...(kit.sofa ? (["chair"] as ZoneRole[]) : [])];
+    for (let i = 0; i <= order.length; i++) {
+      const placed = placeIsland(ctx, attempt, target);
+      if (placed) {
+        ctx.placed.push(...placed);
+        return { placed, island: true, trims: trimsFor(placed, true) };
+      }
+      const next = order.find((r) => attempt[r]);
+      if (!next) break;
+      delete attempt[next];
+    }
+  }
+  // No island (or too small a room for one): a lounge corner on the walls.
+  const corner = placeCorner(ctx, kit, target);
+  return { placed: corner, island: false, trims: trimsFor(corner, false) };
 }
 
 /* ───────────────────────────── Selection ───────────────────────────── */
@@ -939,25 +1375,41 @@ export function generateRoom(spec: RoomSpec): RoomLayout {
   const ownedCats = new Map<CatalogCategory, OwnedKey>();
   for (const k of new Set(spec.owned ?? [])) if (OWNED_KEYS.includes(k)) ownedCats.set(OWNED_CATEGORY[k], k);
 
+  const areaSqFt = Math.abs(signedArea(floor.outline)) / 144;
+  const tier = sizeTier(areaSqFt);
+  // Rooms past compact set money aside for a second zone, as long as the cap still covers a bed, desk and chair twice over.
+  const leanBase = (["desk", "seating", "bed_sofa"] as CatalogCategory[])
+    .filter((c) => !ownedCats.has(c))
+    .reduce((sum, c) => sum + (Number.isFinite(cheapest(c)) ? cheapest(c) : 0), 0);
+  const zoneShare = tier === "large" ? 0.3 : tier === "medium" ? (areaSqFt >= ISLAND_FROM_SQFT ? 0.24 : 0.14) : 0;
+  const zoneReserve = exact ? 0 : Math.max(0, Math.min(budget * zoneShare, budget - leanBase * 1.25));
+
   SLOTS.forEach((slot, idx) => {
     const ownedKey = ownedCats.get(slot.category);
     if (ownedKey) {
       // Something the person already has: real floor space, no cost, no shopping row.
-      for (const id of OWNED_STAND_INS[ownedKey]) {
-        const item = CATALOG_INDEX[id];
-        if (!item || used.has(id)) continue;
-        const p = place(ctx, item);
-        if (p) {
-          ctx.placed.push({ ...p, owned: true });
-          used.add(id);
-          return;
+      for (const relax of [false, true]) {
+        ctx.relaxDoorPassage = relax;
+        for (const id of OWNED_STAND_INS[ownedKey]) {
+          const item = CATALOG_INDEX[id];
+          if (!item || used.has(id)) continue;
+          const p = place(ctx, item);
+          if (p) {
+            ctx.relaxDoorPassage = false;
+            ctx.placed.push({ ...p, owned: true });
+            used.add(id);
+            return;
+          }
         }
       }
+      ctx.relaxDoorPassage = false;
       skipped.push({ category: slot.category, reason: "space" });
       return;
     }
     if (exact) {
       const wanted = exact.filter((i) => i.category === slot.category && !used.has(i.id));
+      // A task chair fills the chair slot before any lounge chair does: the lounge zone claims the rest.
+      if (slot.category === "seating") wanted.sort((a, b) => Number(a.mount === "floor") - Number(b.mount === "floor"));
       if (wanted.length === 0) return;
       for (const item of wanted) {
         const p = place(ctx, item);
@@ -968,6 +1420,20 @@ export function generateRoom(spec: RoomSpec): RoomLayout {
           return;
         }
       }
+      if (OWNED_KEYS.some((k) => OWNED_CATEGORY[k] === slot.category)) {
+        ctx.relaxDoorPassage = true;
+        for (const item of wanted) {
+          const p = place(ctx, item);
+          if (p) {
+            ctx.relaxDoorPassage = false;
+            ctx.placed.push(p);
+            used.add(item.id);
+            remaining -= item.price;
+            return;
+          }
+        }
+        ctx.relaxDoorPassage = false;
+      }
       skipped.push({ category: slot.category, reason: wanted.every((i) => i.mount === "surface") ? "no_surface" : "space" });
       return;
     }
@@ -977,8 +1443,8 @@ export function generateRoom(spec: RoomSpec): RoomLayout {
     const reserve = later
       .filter((s) => s.required && !ctx.placed.some((p) => p.item.category === s.category))
       .reduce((s, x) => s + (Number.isFinite(cheapest(x.category)) ? cheapest(x.category) : 0), 0);
-    const spendable = Math.max(0, remaining - reserve);
-    const target = (remaining * slot.weight) / weightLeft;
+    const spendable = Math.max(0, remaining - zoneReserve - reserve);
+    const target = (Math.max(0, remaining - zoneReserve) * slot.weight) / weightLeft;
 
     const inCategory = styled.filter((i) => i.category === slot.category && !used.has(i.id));
     if (inCategory.length === 0) {
@@ -1029,9 +1495,46 @@ export function generateRoom(spec: RoomSpec): RoomLayout {
           return;
         }
       }
+      // Last resort for an essential: a tight door passage beats a room with no bed, desk or chair.
+      ctx.relaxDoorPassage = true;
+      for (const item of [...lean, ...rest]) {
+        const p = place(ctx, item);
+        if (p) {
+          ctx.relaxDoorPassage = false;
+          ctx.placed.push(p);
+          used.add(item.id);
+          remaining -= item.price;
+          return;
+        }
+      }
+      ctx.relaxDoorPassage = false;
     }
     skipped.push({ category: slot.category, reason: failure });
   });
+
+  // Past a compact room, the floor beyond the walls gets a second zone.
+  const lounge = furnishZones(ctx, tier, areaSqFt, { used, styled, exact, remaining });
+  for (const p of lounge.placed) {
+    if (!ctx.placed.includes(p)) ctx.placed.push(p);
+    used.add(p.item.id);
+  }
+  // An exact list can hold more small pieces than the slots have room for (a desk with a monitor, keyboard,
+  // pad and lamp). Whatever is still unplaced gets one more try, so the plan carries the whole list when the floor allows.
+  if (exact) {
+    for (const item of exact) {
+      if (used.has(item.id)) continue;
+      const p = place(ctx, item);
+      if (!p) continue;
+      ctx.placed.push(p);
+      used.add(item.id);
+    }
+  }
+  const zones: ZoneSummary[] = [];
+  const workIds = ctx.placed.filter((p) => !p.zone && (p.item.category === "desk" || (p.item.mount === "tuck" && p.item.category === "seating"))).map((p) => p.item.id);
+  if (workIds.length) zones.push({ id: "work", label: "Work zone", itemIds: workIds });
+  const sleepIds = ctx.placed.filter((p) => !p.zone && (p.item.category === "bed_sofa" || p.item.mount === "underlay")).map((p) => p.item.id);
+  if (sleepIds.length) zones.push({ id: "sleep", label: "Sleep zone", itemIds: sleepIds });
+  if (lounge.placed.length) zones.push({ id: "lounge", label: lounge.island ? "Lounge island" : "Lounge corner", itemIds: lounge.placed.map((p) => p.item.id) });
 
   const bought = ctx.placed.filter((p) => !p.owned);
   const total = bought.reduce((s, p) => s + p.item.price, 0);
@@ -1064,6 +1567,10 @@ export function generateRoom(spec: RoomSpec): RoomLayout {
     skipped,
     keepOut: doors,
     warnings,
+    areaSqFt,
+    tier,
+    zones,
+    zoneTrims: lounge.trims,
   };
 }
 
@@ -1123,8 +1630,10 @@ export function leanestEssentials(style: Style | "Any", owned: readonly OwnedKey
 
 export interface PlanStatus {
   tone: "ok" | "warn";
-  /** The one-line readout, such as `Bed kept • Desk kept • Chair owned • $285 left (excl. tax/shipping)`. */
+  /** What happened to the bed, desk and chair, such as `Bed kept • Desk kept • Chair owned`. Says nothing about money or walkways. */
   text: string;
+  /** The money line on its own, such as `Under budget · $262.99 / $300`. */
+  budget: { tone: "ok" | "warn"; text: string };
   /** A plain sentence explaining a warning. Empty when the plan is fine. */
   detail: string;
 }
@@ -1136,12 +1645,15 @@ export interface PlanStatus {
 export function planStatus(layout: RoomLayout, money: (n: number) => string): PlanStatus {
   const parts = layout.essentials.map((e) => {
     if (e.state === "kept") return `${e.label} kept`;
-    if (e.state === "owned") return `${e.label} owned, fits`;
+    if (e.state === "owned") return `${e.label} owned`;
     return e.reason === "style" ? `No ${e.label.toLowerCase()} in this style` : `${e.label} doesn\u2019t fit`;
   });
   const missing = layout.essentials.filter((e) => e.state === "missing");
-  const money$ = layout.overBy > 0 ? `${money(layout.overBy)} over` : `${money(layout.remaining)} left`;
-  const text = `${parts.join(" \u2022 ")} \u2022 ${money$} (excl. tax/shipping)`;
+  const text = parts.join(" \u2022 ");
+  const budget: PlanStatus["budget"] =
+    layout.overBy > 0
+      ? { tone: "warn", text: `Over budget \u00b7 ${money(layout.total)} / ${money(layout.budget)}` }
+      : { tone: "ok", text: `Under budget \u00b7 ${money(layout.total)} / ${money(layout.budget)}` };
 
   const names = (list: EssentialStatus[]) => list.map((e) => e.label.toLowerCase()).join(" and ");
   const details: string[] = [];
@@ -1156,5 +1668,5 @@ export function planStatus(layout: RoomLayout, money: (n: number) => string): Pl
       `No layout keeps a bed, desk and chair inside ${money(layout.budget)}. The leanest set that fits comes to ${money(layout.total)}, ${money(layout.overBy)} over. Raise the cap or mark a piece as already owned.`,
     );
   }
-  return { tone: details.length ? "warn" : "ok", text, detail: details.join(" ") };
+  return { tone: details.length ? "warn" : "ok", text, budget, detail: details.join(" ") };
 }

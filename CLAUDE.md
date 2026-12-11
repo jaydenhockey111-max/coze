@@ -1,4 +1,4 @@
-# TALO (talo.room): house rules
+# TALO: house rules
 
 TALO is a luxury editorial, shoppable lookbook of aesthetic workspaces, cozy bedrooms and minimalist creator studios. The art direction is **Warm Brutalist Editorial**: a printed interiors magazine you can shop from. Every change must keep that aesthetic. Read this file before touching UI.
 
@@ -61,17 +61,17 @@ Hard rules:
   - The spec card is portalled to `<body>` with `position: fixed` and placed by `place()`: right of the pin, then left, then stacked above or below, clamped to the viewport using `documentElement.clientWidth`, below the 76px header. It must never clip. It re-measures on scroll and resize and closes when its pin leaves the viewport.
   - Card contents in order: brand and category, serif name, material note, mono price, "+ Add to My Room" (toggles to "✓ In My Room — remove"), "Shop at {Brand} ↗" (`rel="noopener noreferrer sponsored"`).
 - **`ProductList`**: the text index under each photo. Hovering a row lights its pin through the shared `useHotspots`. Mark it with `data-product-list` so outside-click logic ignores it.
-- **`LightSwitch`**: a `role="switch"` dimmer. Sets `data-light` on `<html>`; colours transition over 700–900ms and photos get `--photo-filter` plus `.photo-tint`. An inline script in `layout.tsx` applies the stored mode before first paint.
+- **`LightSwitch`**: a two-state pill, `☀ 10:00 AM` / `☾ 9:30 PM` (`role="switch"`, times shorten to `10:00` / `9:30` under 640px). Sets `data-light` on `<html>`; colours transition over 700–900ms and photos get `--photo-filter` plus `.photo-tint`. An inline script in `layout.tsx` applies the stored mode (`talo.room.v1`.lighting), the html background and `theme-color` before first paint. In the Room Architect plan, `--daylight` is a cool-neutral window beam by day, `--room-floor` / `--room-piece` flip to `#181614` / `#211E1B` at night, and every placed `lighting` item gets a `.lamp-pool` 2700K radial glow (`--lamp-glow`) that fades in after hours. With no lamp placed at night the plan shows the one-line note "No task or floor lamp placed yet — add a lamp to preview warm 2700K zones".
 - **`FilterDock`**: a fixed bottom glass pill, shown while `#rooms` is in view. Two radio groups (Mood, Budget) with `layoutId` spring indicators (`dock-mood`, `dock-budget`) and a live room count. Changing a filter scrolls back to the top of the list if needed. The empty state names the clash and offers a one-click fix.
 - **`SetupSpread`**: one room as a magazine spread: mood and budget chips, serif title, dateline, serif story, product list, room total, "Add all N to My Room".
 - **`ReceiptDrawer`**: the "My Room" slide-over. A thermal receipt (mono, dashed rules, zig-zag `.receipt-edge`, a barcode generated from the saved ids) prints downward when it opens. Then "Copy Shareable Setup Link" (`?room=id1,id2`) and a shopping checklist with progress and per-item shop links. Focus goes to close, Escape closes, body scroll is locked.
-- **`RoomProvider`**: saved ids, checked ids and lighting, persisted to `localStorage` key `coze.room.v1`. Merges `?room=` on load, drops unknown ids, opens the drawer and cleans the URL.
+- **`RoomProvider`**: saved ids, checked ids and lighting, persisted to `localStorage` key `talo.room.v1`. Merges `?room=` on load, drops unknown ids, opens the drawer and cleans the URL.
 - **Global texture**: `.grain` (animated SVG turbulence, multiply by day and overlay at night) and `.after-hours-glow`.
 
 ## Data (`data/setups.ts`)
 
 - `Setup`: `id`, `title`, `dateline`, `mood` (one of `MOODS`), `budget` (one of `BUDGETS`), `photo` (Unsplash id after `photo-`), `story`, and 5–6 `products`.
-- `Product`: `id` (`${setupId}-${slug}`, used in share links, so never rename a live one), `brand`, `name`, `price` (whole USD), `category`, `note` (one sentence in a design-magazine voice about material and feel), `href` (affiliate placeholder `https://talo.room/go/{id}`), `x`/`y` (0–100 percentages kept between 15 and 85).
+- `Product`: `id` (`${setupId}-${slug}`, used in share links, so never rename a live one), `brand`, `name`, `price` (whole USD), `category`, `note` (one sentence in a design-magazine voice about material and feel), `href` (affiliate placeholder `https://talo-sooty.vercel.app/go/{id}`), `x`/`y` (0–100 percentages kept between 15 and 85).
 - The budget tier must match the room's real total: Under $600 < $600, $600–$1,800 between those, Dream Setup $2k+ ≥ $2,000.
 - Before adding a photo, check that the URL returns 200 and place pins on a gridded 4:5 crop of the actual image.
 

@@ -15,8 +15,12 @@ import {
 import { CATALOG_INDEX, STYLES, type CatalogCategory, type CatalogItem, type Style } from "@/data/catalog";
 import type { Swap } from "@/lib/budgetOptimizer";
 import { money } from "@/lib/format";
+import { SITE_URL } from "@/lib/site";
+import { LOAD_PLAN_EVENT, type LoadPlanDetail } from "@/lib/planBridge";
 import { BLUEPRINT_KEYS, decodeBlueprint, encodeBlueprint } from "@/lib/roomBlueprint";
+import { COMFORT_FROM, PINCH_BELOW, clearanceMap, deltaBadges, layoutDelta, placeLabels, rectangleOpenings, walkability, zoneNotes, zoneReadout, type ClearanceMap, type LayoutDelta } from "@/lib/roomFit";
 import { catalogPhoto, dimensionsOf } from "@/lib/roomItems";
+import { parseDraft, type RoomDraft } from "@/lib/roomDraft";
 import {
   DOOR_WIDTH,
   ROOM_PRESETS,
@@ -32,6 +36,7 @@ import {
   leanestEssentials,
   planStatus,
   pointSegmentDistance,
+  rectangleVertices,
   segmentsOf,
   type Opening,
   type OwnedKey,
@@ -42,6 +47,7 @@ import {
   type Vertex,
 } from "@/lib/roomEngine";
 import { BudgetOptimizer } from "./BudgetOptimizer";
+import { planBudgetRescue, isVerified } from "@/lib/budgetRescue";
 import { RetailLink } from "./RetailLink";
 import { MountChip } from "./MountChip";
 import { Photo } from "./Photo";
@@ -85,6 +91,14 @@ const FIXTURE_GAP = 6;
 /** How deep the daylight beam reaches into the room. */
 const DAYLIGHT_DEPTH = 84;
 
+/** Pill styles for the Fit Check readout: solid ink is fine, dashed terracotta needs attention. */
+const PILL = {
+  clear: "border-ink bg-ink text-canvas",
+  snug: "border-ink text-ink",
+  pinch: "border-dashed border-accent text-accent",
+  none: "border-line text-muted",
+} as const;
+
 /** The guided bar opens at $1,200: enough for a real bed, desk and chair with room to spare. */
 const DEFAULT_BUDGET = 1200;
 const MIN_BUDGET = 100;
@@ -104,6 +118,27 @@ const CATEGORY_LABEL: Record<CatalogCategory, string> = {
 };
 
 const DEFAULT_PRESET = ROOM_PRESETS[0]!;
+
+/** The room the page opens with, and where Start over returns to. */
+const DEFAULT_DRAFT: RoomDraft = {
+  vertices: DEFAULT_PRESET.vertices,
+  door: DEFAULT_PRESET.door,
+  win: DEFAULT_PRESET.window,
+  style: "Any",
+  budget: DEFAULT_BUDGET,
+  owned: [],
+  advanced: false,
+  seed: 0,
+  pinned: null,
+};
+const DEFAULT_DRAFT_KEY = JSON.stringify(DEFAULT_DRAFT);
+
+/** Bounding-box size of a floorplan as `12′ × 14′ 6″`. */
+const draftDims = (v: readonly Vertex[]) => {
+  const xs = v.map((p) => p.x);
+  const ys = v.map((p) => p.y);
+  return `${formatFeetInches(Math.max(...xs) - Math.min(...xs))} × ${formatFeetInches(Math.max(...ys) - Math.min(...ys))}`;
+};
 
 const CATEGORY_OF: Record<OwnedKey, CatalogCategory> = { bed: "bed_sofa", desk: "desk", chair: "seating" };
 
@@ -186,6 +221,19 @@ const sameShape = (a: readonly Vertex[], b: readonly Vertex[]) =>
     const w = b[i]!;
     return v.x === w.x && v.y === w.y && (v.curveBulge ?? 0) === (w.curveBulge ?? 0);
   });
+
+/**
+ * A plain rectangle: four straight walls, opposite sides parallel and equal, every corner square.
+ * Drag one corner out of true and the shape is no longer a rectangle, whatever its name was a moment ago.
+ */
+const isRectangle = (v: readonly Vertex[]) => {
+  if (v.length !== 4 || v.some((p) => (p.curveBulge ?? 0) !== 0)) return false;
+  const [a, b, c, d] = v as [Vertex, Vertex, Vertex, Vertex];
+  const TOL = 0.5;
+  const parallelogram = Math.abs(a.x + c.x - (b.x + d.x)) < TOL && Math.abs(a.y + c.y - (b.y + d.y)) < TOL;
+  const square = Math.abs((b.x - a.x) * (d.x - a.x) + (b.y - a.y) * (d.y - a.y)) < TOL;
+  return parallelogram && square;
+};
 
 /** Wall length for callouts: the arc for a curve, the chord for a straight wall. */
 const wallLabel = (s: Segment) => (s.curved ? `⌒ ${formatFeetInches(s.length)}` : formatFeetInches(s.length));
@@ -312,7 +360,7 @@ function Furniture({
   const surface = item.mount === "surface";
   const r = Math.min(box.w, box.h) / 2;
   const stroke = lit ? "stroke-accent" : rug ? "stroke-muted" : "stroke-ink";
-  const fill = lit ? "fill-accent/15" : rug ? "fill-[url(#rug-hatch)]" : surface ? "fill-canvas" : "fill-surface";
+  const fill = lit ? "fill-accent/15" : rug ? "fill-[url(#rug-hatch)]" : surface ? "fill-canvas" : "fill-[var(--room-piece)]";
   const small = px(1) > 0.7; // under ~1.4 px per inch, as on phones
   const tagR = px(surface || small ? 6.5 : 9);
   const e = 2; // front edge inset
@@ -370,7 +418,7 @@ function Furniture({
             />
           )}
           {/* Front edge: the side that faces into the room. */}
-          {p.wall && !rug && !round && (
+          {(p.wall || p.zone) && !rug && !round && (
             <line
               x1={-box.w / 2 + e}
               y1={box.h / 2 - e}
@@ -441,6 +489,130 @@ function WallTag({ s, active, px }: { s: Segment; active: boolean; px: (n: numbe
   );
 }
 
+/** Clearance heatmap: door swing, pinch zones in terracotta, comfortable walkways as dimension lines. */
+function ClearanceLayer({
+  map,
+  placed,
+  bounds,
+  clip,
+  px,
+}: {
+  map: ClearanceMap;
+  clip: string;
+  placed: readonly PlacedItem[];
+  bounds: { x: number; y: number; w: number; h: number };
+  px: (n: number) => number;
+}) {
+  const fs = px(10.5);
+  const labelH = fs + px(7);
+  const labelW = (t: string) => t.length * fs * 0.62 + px(10);
+  // Furniture number tags are obstacles: no measurement may sit on one.
+  const obstacles = placed.map((p) => {
+    const r = px(p.item.mount === "surface" || px(1) > 0.7 ? 6.5 : 9) + px(4);
+    return { x: p.box.cx - r, y: p.box.cy - r, w: r * 2, h: r * 2 };
+  });
+  const door = map.door;
+  // Phones have no room for the word: the legend names the swing.
+  const swingText = px(1) > 0.7 ? `${door?.radius ?? 30}″` : `${door?.radius ?? 30}″ swing`;
+  const items = [
+    ...(door ? [{ key: "swing", at: door.mid, text: swingText }] : []),
+    ...map.zones.map((z) => ({ key: z.id, at: { x: (z.a.x + z.b.x) / 2, y: (z.a.y + z.b.y) / 2 }, text: `${z.inches}″` })),
+  ];
+  const spots = placeLabels(
+    items.map((i) => ({ key: i.key, at: i.at, w: labelW(i.text), h: labelH })),
+    obstacles,
+    bounds,
+  );
+  const blocked = (door?.blockedBy.length ?? 0) > 0;
+  const tick = px(4);
+
+  return (
+    <g data-clearance-overlay data-pinch-count={map.pinchCount} pointerEvents="none" aria-hidden>
+      <g clipPath={`url(#${clip})`}>
+      {door && (
+        <g data-door-swing data-blocked={blocked ? "true" : "false"}>
+          <polygon points={poly(door.sector)} className={blocked ? "fill-accent" : "fill-ink"} opacity={blocked ? 0.2 : 0.07} />
+          <polyline
+            points={poly(door.arc)}
+            fill="none"
+            className={blocked ? "stroke-accent" : "stroke-ink"}
+            strokeWidth={1}
+            strokeDasharray="4 3"
+            vectorEffect="non-scaling-stroke"
+          />
+        </g>
+      )}
+      {/* No fade: the heatmap must repaint on the same frame as the plan. */}
+        {map.zones.map((z) => {
+          const pinch = z.cls === "pinch";
+          const dx = z.b.x - z.a.x;
+          const dy = z.b.y - z.a.y;
+          const len = Math.hypot(dx, dy) || 1;
+          // End ticks run square to the measured line.
+          const tx = (-dy / len) * tick;
+          const ty = (dx / len) * tick;
+          return (
+            <g key={z.id} data-clearance-zone={z.cls} data-inches={z.inches} data-kind={z.kind}>
+              {pinch ? (
+                <polygon
+                  points={poly(z.poly)}
+                  className="fill-accent stroke-accent"
+                  fillOpacity={0.2}
+                  strokeWidth={1}
+                  strokeDasharray="4 3"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ) : (
+                <>
+                  <line x1={z.a.x} y1={z.a.y} x2={z.b.x} y2={z.b.y} className="stroke-ink" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+                  {[z.a, z.b].map((e, i) => (
+                    <line key={i} x1={e.x - tx} y1={e.y - ty} x2={e.x + tx} y2={e.y + ty} className="stroke-ink" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+                  ))}
+                </>
+              )}
+            </g>
+          );
+        })}
+      </g>
+      {items.map((i) => {
+        const sp = spots.get(i.key);
+        if (!sp) return null;
+        const isSwing = i.key === "swing";
+        const zone = map.zones.find((z) => z.id === i.key);
+        const pinch = isSwing ? blocked : zone?.cls === "pinch";
+        const w = labelW(i.text);
+        return (
+          <g key={i.key} data-clearance-label={i.key} data-label-text={i.text}>
+            {sp.moved && (
+              <line x1={i.at.x} y1={i.at.y} x2={sp.x} y2={sp.y} className={pinch ? "stroke-accent" : "stroke-ink"} strokeWidth={0.75} opacity={0.7} vectorEffect="non-scaling-stroke" />
+            )}
+            <rect
+              x={sp.x - w / 2}
+              y={sp.y - labelH / 2}
+              width={w}
+              height={labelH}
+              rx={px(2)}
+              className={`fill-canvas ${pinch ? "stroke-accent" : "stroke-ink"}`}
+              strokeWidth={1}
+              vectorEffect="non-scaling-stroke"
+            />
+            <text
+              x={sp.x}
+              y={sp.y}
+              textAnchor="middle"
+              dominantBaseline="central"
+              className={`font-mono tabular-nums ${pinch ? "fill-accent" : "fill-ink"}`}
+              style={{ fontSize: fs }}
+            >
+              {i.text}
+            </text>
+          </g>
+        );
+      })}
+    </g>
+  );
+}
+
 /* ───────────────────────────── Main ───────────────────────────── */
 
 export function RoomArchitect() {
@@ -459,8 +631,12 @@ export function RoomArchitect() {
   /** Exact pieces to place (from the optimizer or a shared link). Null lets the engine choose. */
   const [pinned, setPinned] = useState<string[] | null>(null);
   const [fromLink, setFromLink] = useState(false);
+  /** Set when a lookbook room or the Fit Check loaded the plan. Cleared by any change to the room. */
+  const [loadedFrom, setLoadedFrom] = useState<string | null>(null);
   const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
   const [inside, setInside] = useState(false);
+  /** Null follows the plan: the clearance overlay opens by itself when the room is crowded. */
+  const [overlayPref, setOverlayPref] = useState<boolean | null>(null);
   const stepInRef = useRef<HTMLButtonElement>(null);
   const room = useRoom();
   const sectionRef = useRef<HTMLElement>(null);
@@ -469,6 +645,11 @@ export function RoomArchitect() {
   const svgRef = useRef<SVGSVGElement>(null);
   const pointerRef = useRef<number | null>(null);
   const idRef = useRef(0);
+  /** What the last lookbook or Fit Check load (or Start over) replaced, so one tap puts it back. */
+  const [replaced, setReplaced] = useState<{ prev: RoomDraft; prevLoadedFrom: string | null; text: string } | null>(null);
+  const liveRef = useRef<RoomDraft>(DEFAULT_DRAFT);
+  const loadedFromRef = useRef<string | null>(null);
+  const linkLoadedRef = useRef(false);
   const newId = () => `w${++idRef.current}`;
 
   // Px per plan inch, so strokes, text and hit targets stay a constant screen size.
@@ -537,7 +718,36 @@ export function RoomArchitect() {
     [vertices, openings, style, budget, owned, seed, pinned],
   );
 
-  const activePreset = ROOM_PRESETS.find((p) => sameShape(p.vertices, vertices))?.key ?? "custom";
+  const clearance = useMemo(() => clearanceMap(layout), [layout]);
+  const overlayOn = overlayPref ?? clearance.crowded;
+
+  /**
+   * What the last owned-toggle or swap did to the money and the walkway. Derived
+   * during render, not in an effect, so the badge lands on the same frame as the
+   * plan. Reshaping the room rebases silently: that is not a swap.
+   */
+  const geoKey = JSON.stringify([vertices, door, win]);
+  const ownedKey = owned.join(",");
+  const idsKey = layout.placed.map((p) => p.item.id).join(",");
+  const [lastFit, setLastFit] = useState<{ geo: string; owned: string; ids: string; total: number; walkway: number | null; delta: LayoutDelta | null; cause: string }>(
+    () => ({ geo: geoKey, owned: ownedKey, ids: idsKey, total: layout.total, walkway: clearance.tightest, delta: null, cause: "" }),
+  );
+  if (lastFit.geo !== geoKey) {
+    setLastFit({ geo: geoKey, owned: ownedKey, ids: idsKey, total: layout.total, walkway: clearance.tightest, delta: null, cause: "" });
+  } else if (lastFit.owned !== ownedKey || lastFit.ids !== idsKey) {
+    setLastFit({
+      geo: geoKey,
+      owned: ownedKey,
+      ids: idsKey,
+      total: layout.total,
+      walkway: clearance.tightest,
+      delta: layoutDelta({ total: lastFit.total, walkway: lastFit.walkway }, { total: layout.total, walkway: clearance.tightest }),
+      cause: lastFit.owned !== ownedKey ? "Owned piece" : "Swap",
+    });
+  }
+
+  const activePreset =
+    ROOM_PRESETS.find((p) => sameShape(p.vertices, vertices))?.key ?? (isRectangle(vertices) ? "rectangle" : "custom");
 
   const applyPreset = (key: RoomPreset["key"] | "custom") => {
     const p = ROOM_PRESETS.find((x) => x.key === key);
@@ -553,6 +763,7 @@ export function RoomArchitect() {
   useEffect(() => {
     const bp = decodeBlueprint(window.location.search);
     if (!bp) return;
+    linkLoadedRef.current = true;
     const verts = bp.vertices ?? DEFAULT_PRESET.vertices;
     const isRect = verts.length === 4 && verts[0]?.id === "nw";
     const fixture = (f: { segment: number; offset: number } | undefined, fallback: Fixture): Fixture => {
@@ -604,10 +815,59 @@ export function RoomArchitect() {
     window.setTimeout(() => document.getElementById("architect")?.scrollIntoView({ behavior: "smooth" }), 400);
   }, []);
 
+  // A lookbook room or the Fit Check hands over a footprint, owned pieces and (for rooms) the exact pieces.
+  // The visitor's own budget cap stays put unless the scenario sets one, and so do their walls when `keepRoom` is set.
+  // Whatever it replaces is kept for the Undo banner.
+  useEffect(() => {
+    const onLoad = (e: Event) => {
+      const d = (e as CustomEvent<LoadPlanDetail>).detail;
+      const prev = liveRef.current;
+      const o = rectangleOpenings(d.widthFt);
+      const budgetNext = d.budget !== undefined ? clampBudget(d.budget) : prev.budget;
+      const next: RoomDraft = {
+        vertices: d.keepRoom ? prev.vertices : rectangleVertices(Math.round(d.widthFt * 12), Math.round(d.lengthFt * 12)),
+        door: d.keepRoom ? prev.door : o.door,
+        win: d.keepRoom ? prev.win : o.window,
+        style: d.style,
+        budget: budgetNext,
+        owned: d.owned,
+        advanced: prev.advanced || budgetNext > 1800,
+        seed: 0,
+        pinned: d.items ?? null,
+      };
+      if (JSON.stringify(prev) !== JSON.stringify(next)) {
+        setReplaced({
+          prev,
+          prevLoadedFrom: loadedFromRef.current,
+          text: d.keepRoom
+            ? `Loaded ${d.label} into your ${draftDims(prev.vertices)} room.`
+            : `Loaded ${d.label}: your ${draftDims(prev.vertices)} room is now ${draftDims(next.vertices)}.`,
+        });
+      }
+      applyDraft(next);
+      setLoadedFrom(d.label);
+      const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      document.getElementById("plan")?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+    };
+    window.addEventListener(LOAD_PLAN_EVENT, onLoad);
+    return () => window.removeEventListener(LOAD_PLAN_EVENT, onLoad);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   /** The pieces to buy. Anything already owned takes floor space but never reaches My Room or a link. */
   const bought = layout.placed.filter((p) => !p.owned);
   const placedIds = bought.map((p) => p.item.id);
-  const status = useMemo(() => planStatus(layout, money), [layout]);
+  const status = useMemo(() => {
+    const base = planStatus(layout, money);
+    // An exact list (a lookbook room or a share link) was never trimmed to the cap, so say what to do about the gap.
+    if (pinned && layout.overBy > 0 && layout.essentials.every((e) => e.state !== "missing")) {
+      return {
+        ...base,
+        detail: `This exact set costs ${money(layout.total)}, ${money(layout.overBy)} over your ${money(layout.budget)} cap. Raise the cap, or swap pieces below to bring it down.`,
+      };
+    }
+    return base;
+  }, [layout, pinned]);
 
   const roomLink = () => {
     const index = (wall: string) => Math.max(0, vertices.findIndex((v) => v.id === wall));
@@ -621,7 +881,11 @@ export function RoomArchitect() {
       seed,
       owned,
     });
-    return `${window.location.origin}${window.location.pathname}?${params.toString()}#architect`;
+    const url = new URL(SITE_URL);
+    url.pathname = window.location.pathname;
+    url.search = params.toString();
+    url.hash = "architect";
+    return url.toString();
   };
 
   const copyRoomLink = async () => {
@@ -670,6 +934,98 @@ export function RoomArchitect() {
     // Pieces already in My Room follow their cheaper stand-ins.
     swaps.forEach((s) => room.isSaved(s.from.id) && room.replace(s.from.id, s.to.id));
     if (selected && map.has(selected)) setSelected(map.get(selected) ?? null);
+  };
+
+  /* ── Auto-Fit Under Budget ── */
+
+  /** The last Auto-Fit, kept so Undo Swaps can put the room back exactly as it was. */
+  const [rescue, setRescue] = useState<{ prevPinned: string[] | null; swaps: Swap[]; afterIds: string[]; before: number } | null>(null);
+  const liveDraft: RoomDraft = { vertices, door, win, style, budget, owned, advanced, seed, pinned };
+  liveRef.current = liveDraft;
+  loadedFromRef.current = loadedFrom;
+  /** Swaps the whole working room in one go: restore, undo, preset load and Start over all land here. */
+  const applyDraft = (d: RoomDraft) => {
+    setVertices(d.vertices);
+    setDoor(d.door);
+    setWin(d.win);
+    setStyle(d.style);
+    setBudget(d.budget);
+    setBudgetText(String(d.budget));
+    setOwned(d.owned);
+    setAdvanced(d.advanced || d.budget > 1800);
+    setSeed(d.seed);
+    setPinned(d.pinned);
+    setSelected(null);
+    setFromLink(false);
+    setRescue(null);
+  };
+  /* ── Working draft: restored on load, saved on every change ── */
+
+  const [draftReady, setDraftReady] = useState(false);
+  useEffect(() => {
+    if (!room.hydrated || draftReady) return;
+    // A shared blueprint link was opened exactly as sent; it wins over the saved draft.
+    if (!linkLoadedRef.current) {
+      const d = parseDraft(room.readDraft());
+      if (d && isValidShape(d.vertices)) applyDraft({ ...d, budget: clampBudget(d.budget) });
+    }
+    setDraftReady(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room.hydrated]);
+
+  const draftKey = JSON.stringify(liveDraft);
+  useEffect(() => {
+    if (!draftReady) return;
+    // The default room needs no draft: drop the key so a fresh visit starts clean.
+    room.saveDraft(draftKey === DEFAULT_DRAFT_KEY ? null : (JSON.parse(draftKey) as object));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftReady, draftKey]);
+
+  const undoReplace = () => {
+    if (!replaced) return;
+    applyDraft(replaced.prev);
+    setLoadedFrom(replaced.prevLoadedFrom);
+    setReplaced(null);
+  };
+
+  const startOver = () => {
+    const prev = liveRef.current;
+    if (JSON.stringify(prev) !== DEFAULT_DRAFT_KEY) {
+      setReplaced({ prev, prevLoadedFrom: loadedFromRef.current, text: "Started over from the default room." });
+    }
+    applyDraft(DEFAULT_DRAFT);
+    setLoadedFrom(null);
+    setOverlayPref(null);
+    setInside(false);
+    room.saveDraft(null);
+  };
+
+  const rescuePlan = useMemo(() => {
+    if (layout.overBy <= 0 || bought.length === 0) return null;
+    return planBudgetRescue({
+      cap: budget,
+      items: bought.map((p) => p.item),
+      style,
+      plan: (ids) =>
+        generateRoom({ vertices, openings: [openings.door, openings.window], style, budget, owned, seed, exactIds: ids }),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout, vertices, openings, style, budget, owned, seed]);
+  const rescueLive = rescue !== null && rescue.afterIds.join(",") === placedIds.join(",");
+  const autoFit = () => {
+    if (!rescuePlan || rescuePlan.swaps.length === 0) return;
+    setRescue({ prevPinned: pinned, swaps: rescuePlan.swaps, afterIds: rescuePlan.ids, before: layout.total });
+    applySwaps(rescuePlan.swaps);
+  };
+  const undoAutoFit = () => {
+    if (!rescue) return;
+    setPinned(rescue.prevPinned);
+    rescue.swaps.forEach((s) => room.isSaved(s.to.id) && room.replace(s.to.id, s.from.id));
+    if (selected) {
+      const back = rescue.swaps.find((s) => s.to.id === selected);
+      if (back) setSelected(back.from.id);
+    }
+    setRescue(null);
   };
 
   const allSaved = placedIds.length > 0 && placedIds.every((id) => room.isSaved(id));
@@ -1018,6 +1374,9 @@ export function RoomArchitect() {
       }
     });
 
+  const walk = walkability(clearance, layout);
+  const allNotes = [...skippedNotes, ...zoneNotes(layout, money)];
+
   const hitR = px(22);
   const canSplit = vertices.length < 32;
 
@@ -1038,8 +1397,47 @@ export function RoomArchitect() {
       >
         <div className="flex items-baseline justify-between gap-4 border-b border-ink bg-surface px-4 py-2.5 font-mono text-[11.5px] sm:px-5">
           <span className="whitespace-nowrap text-ink">SPECIFICATION NO. 01</span>
-          <span className="text-muted max-sm:hidden">Plan first, browse second</span>
+          <span className="flex items-baseline gap-4">
+            <span className="text-muted max-lg:hidden">Plan first, browse second</span>
+            <button
+              type="button"
+              data-start-over
+              onClick={startOver}
+              className="-my-2.5 flex h-11 items-center text-[12.5px] whitespace-nowrap text-muted underline underline-offset-4 transition-colors duration-200 hover:text-ink"
+            >
+              Start over
+            </button>
+          </span>
         </div>
+        {replaced && (
+          <div
+            data-undo-banner
+            role="status"
+            className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-accent bg-surface px-4 py-2.5 sm:px-5"
+          >
+            <p className="min-w-0 flex-1 basis-[16rem] text-[13px] leading-[1.5]">
+              {replaced.text} <span className="text-muted">Your previous room is saved for one tap.</span>
+            </p>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                data-undo-load
+                onClick={undoReplace}
+                className="h-11 rounded-full bg-accent px-5 text-[13.5px] font-semibold text-[#F5F2EB] transition-[filter] duration-200 hover:brightness-110"
+              >
+                Undo
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss"
+                onClick={() => setReplaced(null)}
+                className="grid size-11 place-items-center text-[18px] leading-none text-muted hover:text-ink"
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-[minmax(0,1fr)] lg:grid-cols-12">
           <div className="border-b border-ink p-4 sm:p-5 lg:col-span-3 lg:border-r lg:border-b-0">
@@ -1096,7 +1494,7 @@ export function RoomArchitect() {
             <p className="mt-1 font-mono text-[11.5px] text-muted tabular-nums">
               {area} sq ft · {segments.length} walls
             </p>
-            <a href="#architect-plan" className="mt-2 inline-flex min-h-8 items-center text-[12.5px] text-muted underline underline-offset-4 hover:text-ink">
+            <a href="#architect-plan-wrap" className="mt-2 inline-flex min-h-8 items-center text-[12.5px] text-muted underline underline-offset-4 hover:text-ink">
               Edit on the plan
             </a>
           </div>
@@ -1271,6 +1669,63 @@ export function RoomArchitect() {
                 {layout.placed.length} pieces · {money(layout.total)}
               </span>
             </div>
+            <div className="flex min-h-14 items-center justify-between gap-3 border-b border-line px-4 py-1.5 sm:px-5">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={overlayOn}
+                data-clearance-toggle
+                onClick={() => setOverlayPref(!overlayOn)}
+                className="flex h-11 shrink-0 items-center gap-2.5 rounded-full border border-ink px-4 text-[13px] font-semibold transition-colors duration-200 hover:bg-surface aria-checked:bg-ink aria-checked:text-canvas"
+              >
+                <span aria-hidden className={`size-2 rounded-full ${overlayOn ? "bg-accent" : "border border-current"}`} />
+                Clearance Overlay
+                <span className="inline-block w-[3ch] text-left font-mono text-[11px] font-normal">{overlayOn ? "On" : "Off"}</span>
+              </button>
+              <p
+                data-clearance-summary
+                aria-live="polite"
+                className={`min-w-0 text-right font-mono text-[11px] leading-[1.45] tabular-nums transition-opacity duration-200 ${overlayOn ? "opacity-100" : "opacity-40"}`}
+              >
+                <span className={clearance.pinchCount ? "text-accent" : "text-muted"}>
+                  {clearance.pinchCount ? `${clearance.pinchCount} tight` : "No pinch"}
+                </span>
+                <br />
+                <span className="text-muted">
+                  {clearance.tightest === null ? "no walkway" : `tightest ${clearance.tightest}″`}
+                </span>
+              </p>
+            </div>
+            <div
+              data-delta-readout
+              data-cause={lastFit.cause}
+              aria-live="polite"
+              className="flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1 border-b border-line px-4 py-1.5 font-mono text-[11.5px] tabular-nums sm:px-5"
+            >
+              {lastFit.delta ? (
+                <>
+                  <span className="text-muted">{lastFit.cause}:</span>
+                  {deltaBadges(lastFit.delta, money).map((b) => (
+                    <span
+                      key={b.text}
+                      data-delta-badge={b.tone}
+                      className={`rounded-full border px-2.5 py-0.5 ${b.tone === "good" ? "border-ink bg-ink text-canvas" : "border-dashed border-accent text-accent"}`}
+                    >
+                      {b.text}
+                    </span>
+                  ))}
+                  {deltaBadges(lastFit.delta, money).length === 0 && <span className="text-muted">no change in cost or walkway</span>}
+                  <span className="ml-auto text-muted">
+                    {money(layout.total)} · {clearance.tightest === null ? "no walkway" : `${clearance.tightest}″ tightest`}
+                  </span>
+                </>
+              ) : (
+                <span className="text-muted">Mark a piece as owned or swap one to see what it frees.</span>
+              )}
+            </div>
+            <p className="border-b border-line px-4 py-2 font-mono text-[11px] leading-[1.5] text-muted sm:px-5">
+              Terracotta: under {PINCH_BELOW}″ · Ink line: {COMFORT_FROM}″ or more · Door swing {clearance.door?.radius ?? 30}″
+            </p>
             <div
               data-plan-status
               data-tone={status.tone}
@@ -1283,10 +1738,125 @@ export function RoomArchitect() {
                   aria-hidden
                   className={`mt-[7px] size-1.5 shrink-0 rounded-full ${status.tone === "warn" ? "bg-accent" : "bg-ink"}`}
                 />
-                <span>{status.text}</span>
+                <span data-fit-pieces>{status.text}</span>
               </p>
+              <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1.5 pl-4 font-mono text-[11.5px] leading-[1.5] tabular-nums">
+                <dt className="text-muted">Budget</dt>
+                <dd data-fit-budget data-tone={status.budget.tone} className="min-w-0">
+                  <span className={`inline-block rounded-full border px-2.5 py-0.5 ${PILL[status.budget.tone === "ok" ? "clear" : "pinch"]}`}>
+                    {status.budget.text}
+                  </span>
+                  <span className="ml-2 text-muted">excl. tax and shipping</span>
+                </dd>
+                <dt className="text-muted">Walkability</dt>
+                <dd data-fit-walkability data-tone={walk.tone} className="min-w-0">
+                  <span className={`inline-block max-w-full rounded-full border px-2.5 py-0.5 ${PILL[walk.tone]}`}>{walk.label}</span>
+                  <span className="mt-1 block font-sans text-[12.5px] leading-[1.5] text-muted">{walk.note}</span>
+                </dd>
+              </dl>
               {status.detail && <p className="mt-1.5 pl-4 text-[13px] leading-[1.55] text-accent">{status.detail}</p>}
+              {loadedFrom && (
+                <p data-plan-loaded className="mt-1.5 pl-4 font-mono text-[11.5px] leading-[1.6] text-muted">
+                  Started from {loadedFrom}, tested against your {money(budget)} cap.
+                </p>
+              )}
             </div>
+            {(layout.overBy > 0 && rescuePlan && bought.length > 0) || rescueLive ? (
+              <div
+                data-budget-rescue
+                data-state={layout.overBy > 0 ? "over" : "fitted"}
+                className="mx-4 my-3 border border-accent px-3.5 py-3 sm:mx-5"
+              >
+                {layout.overBy > 0 && rescuePlan ? (
+                  <>
+                    <p className="font-mono text-[12.5px] leading-[1.5] tabular-nums text-accent" data-rescue-over>
+                      Over budget by {money(layout.overBy)}
+                    </p>
+                    <p className="mt-1 text-[12.5px] leading-[1.55] text-muted">
+                      {rescuePlan.reached
+                        ? `${rescuePlan.swaps.length} ${rescuePlan.swaps.length === 1 ? "swap" : "swaps"} to ${money(rescuePlan.after)}. Items you own stay put${rescuePlan.verifiedReplaced === 0 ? " and verified links stay linked" : ""}.`
+                        : rescuePlan.swaps.length
+                          ? `No set of swaps reaches your ${money(budget)} cap. The cheapest valid plan comes to ${money(rescuePlan.after)}. Items you own stay put.`
+                          : "No cheaper same-category piece fits this floorplan. Raise the cap or mark a piece as owned."}
+                    </p>
+                    <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2">
+                      <button
+                        type="button"
+                        data-rescue-apply
+                        data-reached={rescuePlan.reached}
+                        disabled={rescuePlan.swaps.length === 0}
+                        onClick={autoFit}
+                        className="h-11 w-full rounded-full bg-accent px-5 text-[13.5px] font-semibold text-[#F5F2EB] transition-[filter,opacity] duration-200 hover:brightness-110 disabled:pointer-events-none disabled:opacity-35 sm:w-auto"
+                      >
+                        {rescuePlan.swaps.length === 0
+                          ? "No cheaper swaps fit"
+                          : rescuePlan.reached
+                            ? `Auto-Fit Under ${money(budget)}`
+                            : `Apply cheapest swaps · ${money(rescuePlan.after)}`}
+                      </button>
+                      {!rescuePlan.reached && rescuePlan.swaps.length > 0 && (
+                        <p data-rescue-shortfall className="font-mono text-[12.5px] leading-[1.4] tabular-nums text-accent">
+                          {money(rescuePlan.after - budget)} over your {money(budget)} cap
+                        </p>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  rescue && (
+                    <>
+                      <p className="font-mono text-[12.5px] leading-[1.5] tabular-nums" data-rescue-done>
+                        <span className="text-accent">✓</span> {money(rescue.before)} → {money(layout.total)} · {money(layout.remaining)} under your {money(budget)} cap
+                      </p>
+                      <ul className="mt-2 border-t border-line">
+                        {rescue.swaps.map((s) => (
+                          <li
+                            key={s.from.id}
+                            className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 border-b border-line py-1.5 text-[12.5px]"
+                          >
+                            <span className="min-w-0 truncate text-muted line-through decoration-muted/60">
+                              {s.from.brand} {s.from.name}
+                            </span>
+                            <span className="font-mono tabular-nums text-accent">−{money(s.saved)}</span>
+                            <span className="min-w-0 truncate">
+                              <span aria-hidden className="text-muted">→ </span>
+                              {s.to.brand} {s.to.name}
+                              {isVerified(s.to) ? "" : " · estimate"}
+                            </span>
+                            <span className="font-mono tabular-nums text-muted">{money(s.to.price)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                      <p data-rescue-clearance className="mt-2 font-mono text-[11.5px] leading-[1.55] tabular-nums text-muted">
+                        {clearance.pinchCount ? `${clearance.pinchCount} tight` : "No pinch"}
+                        {clearance.tightest === null ? " · no walkway" : ` · tightest ${clearance.tightest}″`}
+                        {clearance.door?.blockedBy.length ? " · door swing blocked" : " · door swing clear"}
+                      </p>
+                      <button
+                        type="button"
+                        data-rescue-undo
+                        onClick={undoAutoFit}
+                        className="mt-2.5 h-11 w-full rounded-full border border-ink px-5 text-[13.5px] font-semibold transition-colors duration-200 hover:bg-ink hover:text-canvas"
+                      >
+                        Undo Swaps
+                      </button>
+                    </>
+                  )
+                )}
+              </div>
+            ) : null}
+            {room.lighting === "night" && !layout.placed.some((p) => p.item.category === "lighting") && (
+              <p
+                data-lamp-note
+                role="status"
+                className="border-b border-line px-4 py-2 font-mono text-[11.5px] leading-[1.5] text-muted sm:px-5"
+              >
+                No task or floor lamp placed yet — add a lamp to preview warm 2700K zones
+              </p>
+            )}
+            <div id="architect-plan-wrap" className="scroll-mt-[92px]">
+            <p data-plan-instructions className="border-b border-line px-4 py-2 font-mono text-[11.5px] leading-[1.5] text-muted sm:px-5">
+              Drag any corner in 6″ steps. Slide the door or window along a wall.
+            </p>
             <svg
               ref={svgRef}
               id="architect-plan"
@@ -1343,8 +1913,8 @@ export function RoomArchitect() {
               </text>
 
               {/* Walls (poché): a stroke twice the wall thickness, its inner half covered by the floor. */}
-              <path d={path} fill="none" className="stroke-ink" strokeWidth={T * 2} strokeLinejoin="miter" strokeMiterlimit={6} />
-              <path d={path} className="fill-canvas" />
+              <path d={path} fill="none" style={{ stroke: "var(--plan-ink)" }} strokeWidth={T * 2} strokeLinejoin="miter" strokeMiterlimit={6} />
+              <path d={path} style={{ fill: "var(--room-floor)", transition: "fill 900ms var(--ease-editorial)" }} />
               <g clipPath={`url(#room-${uid})`}>
                 {gridLines.xs.map((g) => (
                   <line
@@ -1379,8 +1949,29 @@ export function RoomArchitect() {
                   transition={{ duration: 0.18 }}
                   fill={`url(#daylight-${uid})`}
                 />
+                {/* 2700K pools: one per placed lamp, warm by night only */}
+                <defs>
+                  <radialGradient id={`lamp-${uid}`}>
+                    <stop offset="0" style={{ stopColor: "var(--lamp-glow)" }} />
+                    <stop offset="0.45" style={{ stopColor: "var(--lamp-glow)", stopOpacity: 0.35 }} />
+                    <stop offset="1" style={{ stopColor: "var(--lamp-glow)", stopOpacity: 0 }} />
+                  </radialGradient>
+                </defs>
+                {layout.placed
+                  .filter((p) => p.item.category === "lighting")
+                  .map((p) => (
+                    <circle
+                      key={`pool-${p.item.id}`}
+                      data-lamp-pool={p.item.id}
+                      className="lamp-pool"
+                      cx={p.box.cx}
+                      cy={p.box.cy}
+                      r={p.item.mount === "floor" ? 66 : 38}
+                      fill={`url(#lamp-${uid})`}
+                    />
+                  ))}
                 {/* Door swing clearance */}
-                <polygon points={poly([doorDraw.hinge, ...doorDraw.arc])} className="fill-ink" opacity={0.05} />
+                <polygon points={poly([doorDraw.hinge, ...doorDraw.arc])} className="fill-ink" opacity={overlayOn ? 0 : 0.05} />
               </g>
 
               {/* Furniture */}
@@ -1402,6 +1993,9 @@ export function RoomArchitect() {
                     />
                   ))}
               </AnimatePresence>
+
+              {/* Clearance heatmap */}
+              {overlayOn && <ClearanceLayer map={clearance} placed={layout.placed} bounds={b} clip={`room-${uid}`} px={px} />}
 
               {/* Bend guide: the straight chord behind a curving wall. */}
               {segments
@@ -1452,6 +2046,7 @@ export function RoomArchitect() {
                   className={drag === "door" ? "stroke-accent" : "stroke-ink"}
                   strokeWidth={0.75}
                   strokeDasharray="3 3"
+                  opacity={overlayOn ? 0 : 1}
                   vectorEffect="non-scaling-stroke"
                 />
                 <line
@@ -1653,6 +2248,7 @@ export function RoomArchitect() {
                 )}
               </AnimatePresence>
             </svg>
+            </div>
           </motion.div>
         </div>
       </div>
@@ -1666,6 +2262,9 @@ export function RoomArchitect() {
           {fromLink && (
             <p className="mt-3 font-mono text-[12px] text-muted">Opened from a shared room link.</p>
           )}
+          <p data-zone-readout className="mt-3 font-mono text-[12px] leading-[1.6] text-muted tabular-nums">
+            {zoneReadout(layout)}
+          </p>
           <dl className="mt-6 grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 font-mono text-[13px] tabular-nums">
             <dt className="text-muted">Total</dt>
             <dd className="text-right text-[18px]">{money(layout.total)}</dd>
@@ -1674,9 +2273,9 @@ export function RoomArchitect() {
             <dt className="text-muted">{layout.overBy > 0 ? "Over by" : "Left over"}</dt>
             <dd className={`text-right ${layout.overBy > 0 ? "text-accent" : ""}`}>{money(layout.overBy > 0 ? layout.overBy : layout.remaining)}</dd>
           </dl>
-          {skippedNotes.length > 0 && (
-            <ul className="mt-6 flex flex-col gap-1.5 border-t border-line pt-4 text-[13px] leading-[1.5] text-muted">
-              {skippedNotes.map((n) => (
+          {allNotes.length > 0 && (
+            <ul data-zone-notes className="mt-6 flex flex-col gap-1.5 border-t border-line pt-4 text-[13px] leading-[1.5] text-muted">
+              {allNotes.map((n) => (
                 <li key={n}>{n}</li>
               ))}
             </ul>

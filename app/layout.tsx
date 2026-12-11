@@ -5,13 +5,16 @@ import "@fontsource-variable/plus-jakarta-sans";
 import "@fontsource-variable/jetbrains-mono";
 import "./globals.css";
 import { Providers } from "@/components/Providers";
+import { SITE_URL } from "@/lib/site";
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://talo.room"),
+  metadataBase: new URL(SITE_URL),
   title: "TALO — Issue 01: Spaces Worth Living In",
   description:
     "A shoppable lookbook of aesthetic workspaces, cozy bedrooms and minimalist creator studios. Explore curated pieces and close matches to recreate the look.",
+  alternates: { canonical: "/" },
   openGraph: {
+    url: "/",
     title: "TALO — Issue 01: Spaces Worth Living In",
     description: "Six rooms with curated pieces and close matches. Build your own room receipt.",
     siteName: "TALO",
@@ -26,7 +29,7 @@ export const viewport: Viewport = {
 };
 
 // Sets the lighting mode before first paint so night readers never see a flash of daylight.
-const lightingScript = `try{var s=JSON.parse(localStorage.getItem("talo.room.v1")||localStorage.getItem("coze.room.v1")||"{}");document.documentElement.dataset.light=s.lighting==="night"?"night":"morning"}catch(e){document.documentElement.dataset.light="morning"}`;
+const lightingScript = `try{var s=JSON.parse(localStorage.getItem("talo.room.v1")||"{}"),n=s.lighting==="night",d=document.documentElement;d.dataset.light=n?"night":"morning";d.style.backgroundColor=n?"#141311":"#F5F2EB";var m=document.querySelectorAll('meta[name="theme-color"]');for(var i=0;i<m.length;i++)m[i].setAttribute("content",n?"#141311":"#F5F2EB")}catch(e){document.documentElement.dataset.light="morning"}`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

@@ -43,7 +43,7 @@ export function Header() {
           <a className="transition-colors duration-200 hover:text-ink" href="#colophon">How it works</a>
         </nav>
 
-        <div className="flex items-center gap-1 sm:gap-4">
+        <div className="flex items-center gap-1 sm:gap-4 max-sm:gap-0.5">
           <LightSwitch />
           <a
             href="#plan"

@@ -259,7 +259,7 @@ export function ReceiptDrawer() {
                               <button
                                 type="button"
                                 onClick={() => remove(product.id)}
-                                className="mt-0.5 text-[10.5px] underline decoration-dotted underline-offset-2 opacity-50 hover:opacity-100 focus-visible:opacity-100"
+                                className="-my-3.5 -mr-1 inline-flex min-h-11 min-w-11 items-center justify-end pr-1 text-[10.5px] underline decoration-dotted underline-offset-2 opacity-50 hover:opacity-100 focus-visible:opacity-100"
                               >
                                 remove
                               </button>
@@ -504,7 +504,7 @@ function Moodboard({
                           type="button"
                           onClick={() => onRemove(item.id)}
                           aria-label={`Remove ${item.name} from My Room`}
-                          className="ml-auto font-mono text-[10.5px] underline decoration-dotted underline-offset-2 opacity-50 hover:opacity-100 focus-visible:opacity-100"
+                          className="-my-3.5 -mr-1 ml-auto inline-flex min-h-11 min-w-11 items-center justify-end pr-1 font-mono text-[10.5px] underline decoration-dotted underline-offset-2 opacity-50 hover:opacity-100 focus-visible:opacity-100"
                         >
                           remove
                         </button>
