@@ -83,7 +83,7 @@ export function resolveRoomItem(id: string): RoomItem | null {
     name: product.name,
     price: product.price,
     href: product.href,
-    retail: { provenance: ESTIMATE_PROVENANCE },
+    retail: product.retail ?? { provenance: ESTIMATE_PROVENANCE },
     note: product.note,
     image: photoUrl(setup.photo, 480),
     source: setup.title,

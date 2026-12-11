@@ -1,3 +1,5 @@
+import type { Retail } from "./catalog";
+
 export const MOODS = [
   "Kyoto Minimal",
   "Warm Analog",
@@ -30,8 +32,22 @@ export interface Product {
   category: Category;
   /** One sentence, design-magazine voice, about material and feel. */
   note: string;
-  /** Outbound Amazon search by brand and product name. */
+  /** Outbound shop link. Defaults to an Amazon search by brand and product name. */
   href: string;
+  /**
+   * Link text without the arrow, when the link goes somewhere other than an
+   * Amazon search. Falls back to "Search Amazon".
+   */
+  shopLabel?: string;
+  /**
+   * "similar" when the link is a verified lookalike, not a confirmed match
+   * for the exact model and finish in the photo. The UI labels it "Similar pick".
+   */
+  match?: "similar";
+  /** Where the price comes from, shown under it when it is not exact. */
+  priceNote?: string;
+  /** Verified retail listing. Omitted products are a "Similar Style Estimate". */
+  retail?: Retail;
   /** Percentage coordinates in the 4:5 crop, when the photo has a visible match. */
   pin?: { x: number; y: number };
 }
@@ -65,17 +81,21 @@ export function photoUrl(photo: string, width: number) {
 function p(
   setupId: string,
   slug: string,
-  { x, y, ...details }: Omit<Product, "id" | "href" | "pin"> &
+  { x, y, href, ...details }: Omit<Product, "id" | "href" | "pin"> & { href?: string } &
     ({ x: number; y: number } | { x?: never; y?: never }),
 ): Product {
   const id = `${setupId}-${slug}`;
   return {
     ...details,
     id,
-    href: shopUrl(details.brand, details.name),
+    href: href ?? shopUrl(details.brand, details.name),
     pin: x === undefined ? undefined : { x, y },
   };
 }
+
+/** Link text for a product, without the trailing arrow. */
+export const shopLabel = (product: Pick<Product, "shopLabel">) =>
+  product.shopLabel ?? "Search Amazon";
 
 export const SETUPS: Setup[] = [
   {
@@ -90,11 +110,24 @@ export const SETUPS: Setup[] = [
       "Morning light does the decorating here: one lamp, one stem, one chair that asks you to sit up straight. Everything on the desk earns its place or leaves by noon.",
     products: [
       p("paper-room", "aj-lamp", {
-        brand: "Lumens",
-        name: "Asymmetric Steel Task Lamp, Chalk",
-        price: 389,
+        brand: "Anglepoise",
+        name: "Type 75 Mini Desk Lamp",
+        price: 370,
         category: "Lighting",
-        note: "A tilted mid-century shade throws a precise pool of light, its powder-coated steel cool to the touch and quietly architectural.",
+        note: "Kenneth Grange's sprung steel arms and tilted cone shade, a close cousin of the lamp on this desk rather than the exact piece.",
+        // Verified 2026-12-08 on the live DWR page: "Type 75 Mini Desk Lamp", Anglepoise,
+        // Sir Kenneth Grange, $370.00, item no. 100106256. The photo's exact model and
+        // finish can't be confirmed, so this is labelled a similar pick.
+        href: "https://www.dwr.com/lighting-table-lamps/type-75-mini-desk-lamp/2196971.html",
+        shopLabel: "Similar pick at Design Within Reach",
+        match: "similar",
+        priceNote: "Design Within Reach price, checked Dec 8, 2026. Finish not matched to the photo.",
+        retail: {
+          provenance: "Curated Match",
+          retailer: "Design Within Reach",
+          heightInches: 19.75,
+          mountRequirement: "Freestanding",
+        },
         x: 67,
         y: 40,
       }),

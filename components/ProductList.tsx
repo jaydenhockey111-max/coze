@@ -2,7 +2,7 @@
 
 import { AnimatePresence, motion } from "framer-motion";
 import { ESTIMATE_PROVENANCE } from "@/data/catalog";
-import type { Setup } from "@/data/setups";
+import { shopLabel, type Setup } from "@/data/setups";
 import { money } from "@/lib/format";
 import type { Hotspots } from "./HotspotCanvas";
 import { ProvenanceTag } from "./ProvenanceTag";
@@ -37,16 +37,19 @@ export function ProductList({ setup, hotspots, compact = false }: { setup: Setup
                 <span className="font-semibold">{product.brand}</span>{" "}
                 <span className="text-muted">{product.name}</span>
               </p>
-              <ProvenanceTag provenance={ESTIMATE_PROVENANCE} className="mt-1" />
+              <ProvenanceTag provenance={product.retail?.provenance ?? ESTIMATE_PROVENANCE} className="mt-1" />
+              {product.match === "similar" && (
+                <p className="mt-0.5 font-mono text-[10.5px] text-muted">Similar pick, not the exact piece</p>
+              )}
               {!product.pin && (
                 <a
                   href={product.href}
                   target="_blank"
                   rel="noopener noreferrer sponsored"
-                  aria-label={`Search Amazon for ${product.brand} ${product.name}`}
+                  aria-label={`${shopLabel(product)}: ${product.brand} ${product.name}`}
                   className="mt-1 inline-flex min-h-8 items-center text-[12px] text-muted underline underline-offset-4 hover:text-ink"
                 >
-                  Search Amazon ↗
+                  {shopLabel(product)} ↗
                 </a>
               )}
             </div>
